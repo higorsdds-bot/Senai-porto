@@ -7,7 +7,7 @@ const router = express.Router();
 const bcrypt = require('bcryptjs');
 const { getPool } = require('../config/database');
 const { authMiddleware, clearUserAuthCache } = require('../middleware/auth');
-const { hasPermission, clearUserPermCache } = require('../middleware/permissions');
+const { hasPermission, requirePermission, clearUserPermCache } = require('../middleware/permissions');
 const { registrarAuditoria, getClientIp } = require('../middleware/auditoria');
 const {
   gerarTokenAtivacao,
@@ -24,13 +24,33 @@ const PERFIS_PERMITIDOS = [
   'OPERADOR', 'ADMINISTRACAO', 'LIMPEZA'
 ];
 
-async function syncPermissoesExtrasUsuario(pool, usuarioId, permissoesAdicionais) {
-  await pool.query(`DELETE FROM usuario_permissoes WHERE usuario_id = ?`, [usuarioId]).catch(() => { });
-  if (!Array.isArray(permissoesAdicionais) || permissoesAdicionais.length === 0) return;
+// Governança: somente o Administrador Geral (ADMIN) cria, promove, altera ou rejeita contas ADMIN
+function ehAdminGeral(perfil) {
+  return ['ADMIN', 'ADMIN_GERAL', 'ADMINGERAL'].includes(String(perfil || '').toUpperCase());
+}
 
-  for (const rawChave of permissoesAdicionais) {
-    const chave = String(rawChave || '').trim();
-    if (!chave) continue;
+async function syncPermissoesExtrasUsuario(pool, usuarioId, permissoesAdicionais) {
+  // Soft delete (padrão do projeto): revoga apenas as concessões que saíram da lista,
+  // sem DELETE físico. As que permanecem/voltam são reativadas (deleted_at = NULL).
+  const chaves = Array.isArray(permissoesAdicionais)
+    ? [...new Set(permissoesAdicionais.map(c => String(c || '').trim()).filter(Boolean))]
+    : [];
+  if (chaves.length === 0) {
+    await pool.query(
+      `UPDATE usuario_permissoes SET deleted_at = NOW() WHERE usuario_id = ? AND deleted_at IS NULL`,
+      [usuarioId]
+    ).catch(() => { });
+    return;
+  }
+  await pool.query(
+    `UPDATE usuario_permissoes up
+     JOIN permissoes p ON p.id = up.permissao_id
+     SET up.deleted_at = NOW()
+     WHERE up.usuario_id = ? AND up.deleted_at IS NULL AND p.chave NOT IN (?)`,
+    [usuarioId, chaves]
+  ).catch(() => { });
+
+  for (const chave of chaves) {
     await pool.query(
       `INSERT IGNORE INTO permissoes (chave, nome) VALUES (?, ?)`,
       [chave, chave]
@@ -38,7 +58,7 @@ async function syncPermissoesExtrasUsuario(pool, usuarioId, permissoesAdicionais
     await pool.query(
       `INSERT INTO usuario_permissoes (usuario_id, permissao_id, concedida)
        SELECT ?, id, 1 FROM permissoes WHERE chave = ?
-       ON DUPLICATE KEY UPDATE concedida = 1`,
+       ON DUPLICATE KEY UPDATE concedida = 1, deleted_at = NULL`,
       [usuarioId, chave]
     ).catch(() => { });
   }
@@ -51,7 +71,7 @@ async function anexarPermissoesAdicionais(pool, rows) {
       `SELECT up.usuario_id, p.chave
        FROM usuario_permissoes up
        JOIN permissoes p ON p.id = up.permissao_id
-       WHERE up.concedida = 1`
+       WHERE up.concedida = 1 AND up.deleted_at IS NULL`
     );
     const mapExtras = {};
     for (const e of extras) {
@@ -253,7 +273,7 @@ router.get('/solicitacoes-pendentes', async (req, res) => {
 
 // ─── POST /api/v1/auditoria/solicitacoes/:id/aprovar ─────────────────────────
 // Aprova solicitação de cadastro liberando o acesso e permitindo digitar/editar todos os dados
-router.post('/solicitacoes/:id/aprovar', async (req, res) => {
+router.post('/solicitacoes/:id/aprovar', requirePermission('usuarios.aprovar'), async (req, res) => {
   const { perfil, setor_id, nome, email, senha, permissoes_adicionais } = req.body;
   const id = req.params.id;
 
@@ -269,6 +289,13 @@ router.post('/solicitacoes/:id/aprovar', async (req, res) => {
     }
 
     const perfilFinal = perfil && PERFIS_PERMITIDOS.includes(perfil) ? perfil : 'OPERADOR';
+
+    if (ehAdminGeral(perfilFinal) && !ehAdminGeral(req.usuario.perfil)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Apenas o Administrador Geral pode aprovar contas com perfil de Administrador Geral.'
+      });
+    }
 
     const setorFinal = (setor_id !== undefined && setor_id !== null && setor_id !== '')
       ? Number(setor_id)
@@ -303,7 +330,7 @@ router.post('/solicitacoes/:id/aprovar', async (req, res) => {
       params.push(senhaHash);
     }
 
-    sql += ` WHERE id = ?`;
+    sql += ` WHERE id = ? AND deleted_at IS NULL`;
     params.push(id);
 
     await pool.query(sql, params);
@@ -390,7 +417,7 @@ router.post('/solicitacoes/:id/aprovar', async (req, res) => {
 
 // ─── PUT /api/v1/auditoria/solicitacoes/:id ──────────────────────────────────
 // Permite ao Administrador digitar e alterar todos os dados da solicitação pendente sem liberar imediatamente
-router.put('/solicitacoes/:id', async (req, res) => {
+router.put('/solicitacoes/:id', requirePermission('usuarios.aprovar'), async (req, res) => {
   const { perfil, setor_id, nome, email, senha, permissoes_adicionais } = req.body;
   const id = req.params.id;
 
@@ -406,6 +433,13 @@ router.put('/solicitacoes/:id', async (req, res) => {
     }
 
     const perfilFinal = perfil && PERFIS_PERMITIDOS.includes(perfil) ? perfil : user[0].perfil;
+
+    if ((ehAdminGeral(user[0].perfil) || ehAdminGeral(perfilFinal)) && !ehAdminGeral(req.usuario.perfil)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Apenas o Administrador Geral pode gerenciar contas do perfil ADMIN.'
+      });
+    }
 
     const setorFinal = (setor_id !== undefined && setor_id !== null && setor_id !== '')
       ? Number(setor_id)
@@ -437,7 +471,7 @@ router.put('/solicitacoes/:id', async (req, res) => {
       params.push(senhaHash);
     }
 
-    sql += ` WHERE id = ?`;
+    sql += ` WHERE id = ? AND deleted_at IS NULL`;
     params.push(id);
 
     await pool.query(sql, params);
@@ -472,14 +506,14 @@ router.put('/solicitacoes/:id', async (req, res) => {
 
 // ─── POST /api/v1/auditoria/solicitacoes/:id/rejeitar ────────────────────────
 // Rejeita solicitação de cadastro
-router.post('/solicitacoes/:id/rejeitar', async (req, res) => {
+router.post('/solicitacoes/:id/rejeitar', requirePermission('usuarios.aprovar'), async (req, res) => {
   const { motivo } = req.body;
   const id = req.params.id;
 
   try {
     const pool = getPool();
     const [user] = await pool.query(
-      `SELECT id, nome, email, status FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
+      `SELECT id, nome, email, perfil, status FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
       [id]
     );
 
@@ -487,12 +521,19 @@ router.post('/solicitacoes/:id/rejeitar', async (req, res) => {
       return res.status(404).json({ success: false, message: 'Usuário não encontrado.' });
     }
 
+    if (ehAdminGeral(user[0].perfil) && !ehAdminGeral(req.usuario.perfil)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Apenas o Administrador Geral pode gerenciar contas do perfil ADMIN.'
+      });
+    }
+
     await pool.query(
       `UPDATE usuarios
        SET status = 'REJEITADO',
            deleted_at = NOW(),
            updated_at = NOW()
-       WHERE id = ?`,
+       WHERE id = ? AND deleted_at IS NULL`,
       [id]
     );
 
@@ -533,7 +574,7 @@ router.post('/solicitacoes/:id/rejeitar', async (req, res) => {
 
 // ─── POST /api/v1/auditoria/usuarios/:id/reenviar-ativacao ────────────────────
 // Permite ao Administrador Geral reenviar o link seguro de ativação por e-mail
-router.post('/usuarios/:id/reenviar-ativacao', async (req, res) => {
+router.post('/usuarios/:id/reenviar-ativacao', requirePermission('usuarios.aprovar'), async (req, res) => {
   const id = req.params.id;
 
   try {
@@ -584,7 +625,7 @@ router.post('/usuarios/:id/reenviar-ativacao', async (req, res) => {
     );
 
     // Garante que o status seja AGUARDANDO_ATIVACAO
-    await pool.query(`UPDATE usuarios SET status = 'AGUARDANDO_ATIVACAO', updated_at = NOW() WHERE id = ?`, [id]);
+    await pool.query(`UPDATE usuarios SET status = 'AGUARDANDO_ATIVACAO', updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`, [id]);
 
     await registrarAuditoria({
       usuario_id: req.usuario.id,

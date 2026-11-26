@@ -195,6 +195,10 @@ class UIManager {
           }
         } catch (err) {
           console.error('Erro na ação do modal:', err);
+          // Feedback defensivo: erros não tratados pelo onSave/onConfirm não podem falhar em silêncio
+          try {
+            this.toast({ title: 'Não foi possível concluir', message: err?.message || 'Falha inesperada ao processar a ação.', type: 'error' });
+          } catch (_) { }
         } finally {
           if (document.body.contains(saveBtn)) {
             saveBtn.disabled = false;

@@ -20,7 +20,8 @@ const {
   enviarEmailCredenciaisCriacaoDireta,
   enviarEmailAtivacaoConta,
   gerarTokenAtivacao,
-  gerarHashToken
+  gerarHashToken,
+  ACTIVATION_TOKEN_EXPIRES_HOURS
 } = require('../services/email');
 
 // Perfis válidos na hierarquia do HUB ES+
@@ -34,12 +35,27 @@ const PERFIS_VALIDOS = [
 
 // Helper para garantir que as permissões adicionais existam em `permissoes` e sejam salvas em `usuario_permissoes`
 async function syncPermissoesExtrasUsuario(pool, usuarioId, permissoesAdicionais) {
-  await pool.query(`DELETE FROM usuario_permissoes WHERE usuario_id = ?`, [usuarioId]).catch(() => { });
-  if (!Array.isArray(permissoesAdicionais) || permissoesAdicionais.length === 0) return;
+  // Soft delete (padrão do projeto): revoga apenas as concessões que saíram da lista,
+  // sem DELETE físico. As que permanecem/voltam são reativadas (deleted_at = NULL).
+  const chaves = Array.isArray(permissoesAdicionais)
+    ? [...new Set(permissoesAdicionais.map(c => String(c || '').trim()).filter(Boolean))]
+    : [];
+  if (chaves.length === 0) {
+    await pool.query(
+      `UPDATE usuario_permissoes SET deleted_at = NOW() WHERE usuario_id = ? AND deleted_at IS NULL`,
+      [usuarioId]
+    ).catch(() => { });
+    return;
+  }
+  await pool.query(
+    `UPDATE usuario_permissoes up
+     JOIN permissoes p ON p.id = up.permissao_id
+     SET up.deleted_at = NOW()
+     WHERE up.usuario_id = ? AND up.deleted_at IS NULL AND p.chave NOT IN (?)`,
+    [usuarioId, chaves]
+  ).catch(() => { });
 
-  for (const rawChave of permissoesAdicionais) {
-    const chave = String(rawChave || '').trim();
-    if (!chave) continue;
+  for (const chave of chaves) {
     await pool.query(
       `INSERT IGNORE INTO permissoes (chave, nome) VALUES (?, ?)`,
       [chave, chave]
@@ -47,7 +63,7 @@ async function syncPermissoesExtrasUsuario(pool, usuarioId, permissoesAdicionais
     await pool.query(
       `INSERT INTO usuario_permissoes (usuario_id, permissao_id, concedida)
        SELECT ?, id, 1 FROM permissoes WHERE chave = ?
-       ON DUPLICATE KEY UPDATE concedida = 1`,
+       ON DUPLICATE KEY UPDATE concedida = 1, deleted_at = NULL`,
       [usuarioId, chave]
     ).catch(() => { });
   }
@@ -61,7 +77,7 @@ async function anexarPermissoesAdicionais(pool, rows) {
       `SELECT up.usuario_id, p.chave
        FROM usuario_permissoes up
        JOIN permissoes p ON p.id = up.permissao_id
-       WHERE up.concedida = 1`
+       WHERE up.concedida = 1 AND up.deleted_at IS NULL`
     );
     const mapExtras = {};
     for (const e of extras) {
@@ -242,7 +258,7 @@ router.put('/pre-cadastro/:id', requireAnyPermission('usuarios.pre_cadastrar', '
       params.push(senhaHash);
     }
 
-    sql += ' WHERE id = ?';
+    sql += ' WHERE id = ? AND deleted_at IS NULL';
     params.push(id);
 
     await pool.query(sql, params);
@@ -352,7 +368,7 @@ router.get('/:id', requirePermission('usuarios.visualizar'), async (req, res) =>
         `SELECT p.chave
          FROM usuario_permissoes up
          JOIN permissoes p ON p.id = up.permissao_id
-         WHERE up.usuario_id = ? AND up.concedida = 1`,
+         WHERE up.usuario_id = ? AND up.concedida = 1 AND up.deleted_at IS NULL`,
         [req.params.id]
       );
       usuario.permissoes_adicionais = extras.map(e => e.chave);
@@ -450,354 +466,25 @@ router.post('/', requirePermission('usuarios.criar'), async (req, res) => {
       } catch (_) { }
     }
 
-    let linkAtivacao = null;
+    // O colaborador SEMPRE recebe o link seguro para definir a própria senha (uso único).
+    // Nenhuma senha trafega por e-mail, inclusive quando o admin define uma senha direta.
     let emailStatus = null;
-
-    if (porEmail) {
-      const rawToken = gerarTokenAtivacao();
-      const tokenHash = gerarHashToken(rawToken);
+    try {
+      const { token: rawToken, tokenHash } = gerarTokenAtivacao();
       await pool.query(
         `INSERT INTO tokens_ativacao (usuario_id, token_hash, expira_em, ip_criacao)
-         VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 48 HOUR), ?)`,
+         VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ${ACTIVATION_TOKEN_EXPIRES_HOURS} HOUR), ?)`,
         [novoId, tokenHash, getClientIp(req)]
       );
-      const baseUrl = process.env.BASE_URL || `${req.protocol}://${req.get('host')}`;
-      linkAtivacao = `${baseUrl}/#ativar-conta?token=${encodeURIComponent(rawToken)}`;
-
-      try {
-        emailStatus = await enviarEmailAtivacaoConta({
-          usuarioNome: nome.trim(),
-          usuarioEmail: email.toLowerCase().trim(),
-          linkAtivacao,
-          setorNome,
-          perfil,
-          criadoPorNome: req.usuario?.nome || 'Administrador Geral'
-        });
-      } catch (mailErr) {
-        console.error('[USUARIOS] Erro ao enviar e-mail de ativação:', mailErr.message);
-        emailStatus = { success: false, error: mailErr.message };
-      }
-    } else {
-      try {
-        emailStatus = await enviarEmailCredenciaisCriacaoDireta({
-          usuarioNome: nome.trim(),
-          usuarioEmail: email.toLowerCase().trim(),
-          senhaProvisoria: senha,
-          perfil,
-          setorNome,
-          criadoPorNome: req.usuario?.nome || 'Administrador Geral'
-        });
-      } catch (mailErr) {
-        console.error('[USUARIOS] Erro ao enviar e-mail de boas-vindas com credenciais:', mailErr.message);
-        emailStatus = { success: false, error: mailErr.message };
-      }
-    }
-
-    const emailEnviado = Boolean(emailStatus && emailStatus.success);
-
-    return res.status(201).json({
-      success: true,
-      message: 'Colaborador pré-cadastrado com sucesso! A notificação foi encaminhada ao Administrador Geral para análise e liberação.',
-      data: { id: result.insertId }
-    });
-  } catch (err) {
-    console.error('[USUARIOS] PRE-CADASTRO:', err.message);
-    return res.status(500).json({ success: false, message: 'Erro ao registrar pré-cadastro.' });
-  }
-});
-
-// ─── GET /api/v1/usuarios/pre-cadastros ──────────────────────────────────────
-router.get('/pre-cadastros', requireAnyPermission('usuarios.pre_cadastrar', 'usuarios.visualizar'), async (req, res) => {
-  try {
-    const pool = getPool();
-    const [rows] = await pool.query(
-      `SELECT u.id, u.nome, u.email, u.perfil, u.setor_id, u.status, u.created_at,
-              s.nome AS setor_nome
-       FROM usuarios u
-       LEFT JOIN setores s ON s.id = u.setor_id
-       WHERE u.deleted_at IS NULL
-       ORDER BY u.created_at DESC
-       LIMIT 50`
-    );
-    await anexarPermissoesAdicionais(pool, rows);
-    return res.json({ success: true, data: rows });
-  } catch (err) {
-    console.error('[USUARIOS] GET pre-cadastros:', err.message);
-    return res.status(500).json({ success: false, message: 'Erro ao listar pré-cadastros.' });
-  }
-});
-
-// ─── PUT /api/v1/usuarios/pre-cadastro/:id ───────────────────────────────────
-// Permite editar a solicitação de pré-cadastro enquanto o status for PENDENTE
-router.put('/pre-cadastro/:id', requireAnyPermission('usuarios.pre_cadastrar', 'usuarios.editar'), async (req, res) => {
-  const { id } = req.params;
-  const { nome, email, senha } = req.body;
-  const pool = getPool();
-
-  try {
-    const [existing] = await pool.query(
-      `SELECT id, nome, email, status FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
-      [id]
-    );
-
-    if (!existing.length) {
-      return res.status(404).json({ success: false, message: 'Solicitação de colaborador não encontrada.' });
-    }
-
-    const isAdmin = ['ADMIN', 'ADMINISTRADOR'].includes(String(req.usuario.perfil).toUpperCase());
-    if (!isAdmin && existing[0].status !== 'PENDENTE') {
-      return res.status(403).json({
-        success: false,
-        message: 'Apenas solicitações com status PENDENTE podem ser alteradas.'
-      });
-    }
-
-    const erros = {};
-    if (!nome || String(nome).trim().length < 3) erros.nome = 'Nome precisa ter pelo menos 3 caracteres.';
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) erros.email = 'E-mail informado é inválido.';
-    if (senha && String(senha).length < 8) erros.senha = 'A senha provisória precisa ter no mínimo 8 caracteres.';
-
-    if (Object.keys(erros).length > 0) {
-      return res.status(422).json({ success: false, message: 'Dados inválidos.', errors: erros });
-    }
-
-    const cleanEmail = String(email).toLowerCase().trim();
-    const [duplicados] = await pool.query(
-      `SELECT id FROM usuarios WHERE email = ? AND id != ? AND deleted_at IS NULL LIMIT 1`,
-      [cleanEmail, id]
-    );
-
-    if (duplicados.length > 0) {
-      return res.status(409).json({ success: false, message: 'Já existe outro usuário registrado com este e-mail.' });
-    }
-
-    let sql = 'UPDATE usuarios SET nome = ?, email = ?, updated_at = NOW()';
-    const params = [String(nome).trim(), cleanEmail];
-
-    if (senha && String(senha).trim().length >= 8) {
-      const senhaHash = await bcrypt.hash(String(senha), 12);
-      sql += ', senha = ?';
-      params.push(senhaHash);
-    }
-
-    sql += ' WHERE id = ?';
-    params.push(id);
-
-    await pool.query(sql, params);
-
-    await registrarAuditoria({
-      usuario_id: req.usuario.id,
-      acao: 'EDITAR_PRE_CADASTRO',
-      entidade: 'usuarios',
-      entidade_id: parseInt(id, 10),
-      descricao: `Solicitação de cadastro #${id} ("${String(nome).trim()}") alterada por ${req.usuario.nome}.`,
-      ip: getClientIp(req),
-      user_agent: req.headers['user-agent']
-    });
-
-    return res.json({
-      success: true,
-      message: 'Solicitação de colaborador atualizada com sucesso!'
-    });
-  } catch (err) {
-    console.error('[USUARIOS] PUT pre-cadastro/:id:', err.message);
-    return res.status(500).json({ success: false, message: 'Erro ao atualizar solicitação de cadastro.' });
-  }
-});
-
-// ─── GET /api/v1/usuarios ────────────────────────────────────────────────────
-// Acessível a qualquer usuário autenticado para preenchimento de seletores operacionais e listagem
-router.get('/', async (req, res) => {
-  try {
-    const pool = getPool();
-    const { perfil, setor_id, status, q } = req.query;
-
-    let conditions = ['u.deleted_at IS NULL'];
-    let params = [];
-
-    if (perfil) { conditions.push('u.perfil = ?'); params.push(perfil); }
-    if (setor_id) { conditions.push('u.setor_id = ?'); params.push(setor_id); }
-    if (status) { conditions.push('u.status = ?'); params.push(status); }
-    if (q) {
-      conditions.push('(u.nome LIKE ? OR u.email LIKE ?)');
-      params.push(`%${q}%`, `%${q}%`);
-    }
-
-    const where = conditions.join(' AND ');
-    const ONLINE_THRESHOLD = 5; // minutos
-
-    const [rows] = await pool.query(
-      `SELECT u.id, u.nome, u.email, u.perfil, u.setor_id, u.status,
-              u.ultimo_acesso, u.ultimo_heartbeat, u.created_at,
-              s.nome AS setor_nome,
-              CASE WHEN u.ultimo_heartbeat >= NOW() - INTERVAL ${ONLINE_THRESHOLD} MINUTE
-                   THEN 1 ELSE 0 END AS online
-       FROM usuarios u
-       LEFT JOIN setores s ON s.id = u.setor_id
-       WHERE ${where}
-       ORDER BY u.nome ASC`,
-      params
-    );
-
-    await anexarPermissoesAdicionais(pool, rows);
-
-    return res.json({ success: true, data: rows });
-  } catch (err) {
-    console.error('[USUARIOS] GET:', err.message);
-    return res.status(500).json({ success: false, message: 'Erro ao listar usuários.' });
-  }
-});
-
-// ─── GET /api/v1/usuarios/permissoes-disponiveis ─────────────────────────────
-router.get('/permissoes-disponiveis', requirePermission('usuarios.visualizar'), async (req, res) => {
-  try {
-    const pool = getPool();
-    const [rows] = await pool.query(
-      `SELECT id, chave, nome, descricao FROM permissoes ORDER BY chave ASC`
-    );
-    return res.json({ success: true, data: rows });
-  } catch (err) {
-    console.error('[USUARIOS] GET permissoes-disponiveis:', err.message);
-    return res.status(500).json({ success: false, message: 'Erro ao listar permissões disponíveis.' });
-  }
-});
-
-// ─── GET /api/v1/usuarios/:id ────────────────────────────────────────────────
-router.get('/:id', requirePermission('usuarios.visualizar'), async (req, res) => {
-  try {
-    const pool = getPool();
-    const [rows] = await pool.query(
-      `SELECT u.id, u.nome, u.email, u.perfil, u.setor_id, u.status,
-              u.ultimo_acesso, u.ultimo_heartbeat, u.created_at,
-              s.nome AS setor_nome,
-              CASE WHEN u.ultimo_heartbeat >= NOW() - INTERVAL 5 MINUTE
-                   THEN 1 ELSE 0 END AS online
-       FROM usuarios u
-       LEFT JOIN setores s ON s.id = u.setor_id
-       WHERE u.id = ? AND u.deleted_at IS NULL
-       LIMIT 1`,
-      [req.params.id]
-    );
-    if (!rows.length) {
-      return res.status(404).json({ success: false, message: 'Usuário não encontrado.' });
-    }
-
-    const usuario = rows[0];
-
-    // Busca permissões customizadas adicionais atribuídas ao usuário
-    try {
-      const [extras] = await pool.query(
-        `SELECT p.chave
-         FROM usuario_permissoes up
-         JOIN permissoes p ON p.id = up.permissao_id
-         WHERE up.usuario_id = ? AND up.concedida = 1`,
-        [req.params.id]
-      );
-      usuario.permissoes_adicionais = extras.map(e => e.chave);
-    } catch (_) {
-      usuario.permissoes_adicionais = [];
-    }
-
-    return res.json({ success: true, data: usuario });
-  } catch (err) {
-    console.error('[USUARIOS] GET/:id:', err.message);
-    return res.status(500).json({ success: false, message: 'Erro ao buscar usuário.' });
-  }
-});
-
-// ─── POST /api/v1/usuarios ───────────────────────────────────────────────────
-router.post('/', requirePermission('usuarios.criar'), async (req, res) => {
-  const { nome, email, senha, perfil, setor_id, status, permissoes_adicionais, modo_senha, enviar_email_ativacao } = req.body;
-  const porEmail = (modo_senha === 'email' || enviar_email_ativacao === true || !senha);
-  const erros = {};
-
-  if (!nome || nome.trim().length < 3) erros.nome = 'Nome precisa ter pelo menos 3 caracteres.';
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) erros.email = 'Email inválido.';
-  if (!porEmail && (!senha || senha.length < 8)) erros.senha = 'Senha precisa ter pelo menos 8 caracteres.';
-  if (!perfil || !PERFIS_VALIDOS.includes(perfil)) erros.perfil = 'Perfil inválido.';
-
-  // Regra de Governança: Somente Admin Geral pode criar contas ADMIN
-  const requesterPerfil = String(req.usuario.perfil || '').toUpperCase();
-  if (['ADMIN', 'ADMIN_GERAL'].includes(perfil) && !['ADMIN', 'ADMIN_GERAL'].includes(requesterPerfil)) {
-    return res.status(403).json({
-      success: false,
-      message: 'Apenas o Administrador Geral possui autorização para criar usuários com perfil de Administrador Geral.'
-    });
-  }
-
-  if (Object.keys(erros).length > 0) {
-    return res.status(422).json({ success: false, message: 'Dados inválidos.', errors: erros });
-  }
-
-  try {
-    const pool = getPool();
-
-    // Verificar email duplicado
-    const [existing] = await pool.query(
-      `SELECT id FROM usuarios WHERE email = ? AND deleted_at IS NULL LIMIT 1`,
-      [email.toLowerCase().trim()]
-    );
-    if (existing.length > 0) {
-      return res.status(422).json({
-        success: false,
-        message: 'Email já cadastrado.',
-        errors: { email: 'Este email já está em uso.' }
-      });
-    }
-
-    const senhaHash = await bcrypt.hash(senha, 12);
-    const [result] = await pool.query(
-      `INSERT INTO usuarios (nome, email, senha, perfil, setor_id, status)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [
-        nome.trim(),
-        email.toLowerCase().trim(),
-        senhaHash,
-        perfil,
-        setor_id || null,
-        status || 'ATIVO'
-      ]
-    );
-
-    const novoId = result.insertId;
-
-    // Conceder permissões granulares adicionais
-    if (Array.isArray(permissoes_adicionais) && permissoes_adicionais.length > 0) {
-      await syncPermissoesExtrasUsuario(pool, novoId, permissoes_adicionais);
-    }
-
-    await registrarAuditoria({
-      usuario_id: req.usuario.id,
-      acao: 'CRIAR_USUARIO',
-      entidade: 'usuarios',
-      entidade_id: novoId,
-      descricao: `Usuário "${nome.trim()}" (${email}) criado com perfil ${perfil}.${Array.isArray(permissoes_adicionais) && permissoes_adicionais.length ? ` Permissões extras: ${permissoes_adicionais.join(', ')}` : ''}`,
-      ip: getClientIp(req),
-      user_agent: req.headers['user-agent']
-    });
-
-    // Busca nome do setor para inclusão no e-mail de boas-vindas
-    let setorNome = null;
-    if (setor_id) {
-      try {
-        const [setorRows] = await pool.query('SELECT nome FROM setores WHERE id = ? LIMIT 1', [setor_id]);
-        if (setorRows.length) setorNome = setorRows[0].nome;
-      } catch (_) { }
-    }
-
-    // Dispara envio de e-mail com as credenciais provisórias de acesso
-    let emailStatus = null;
-    try {
-      emailStatus = await enviarEmailCredenciaisCriacaoDireta({
+      emailStatus = await enviarEmailAtivacaoConta({
+        token: rawToken,
         usuarioNome: nome.trim(),
         usuarioEmail: email.toLowerCase().trim(),
-        senhaProvisoria: senha,
-        perfil,
         setorNome,
-        criadoPorNome: req.usuario?.nome || 'Administrador Geral'
+        perfil
       });
     } catch (mailErr) {
-      console.error('[USUARIOS] Erro ao enviar e-mail de boas-vindas com credenciais:', mailErr.message);
+      console.error('[USUARIOS] Erro ao gerar/enviar e-mail de ativação:', mailErr.message);
       emailStatus = { success: false, error: mailErr.message };
     }
 
@@ -806,8 +493,8 @@ router.post('/', requirePermission('usuarios.criar'), async (req, res) => {
     return res.status(201).json({
       success: true,
       message: emailEnviado
-        ? `Usuário criado com sucesso! E-mail com as credenciais institucionais enviado para ${email}.`
-        : `Usuário criado com sucesso. O e-mail automático com a senha provisória foi gerado (Provedor: ${emailStatus?.error || 'Simulação/Console'}).`,
+        ? `Usuário criado com sucesso! Link seguro para definir a senha enviado para ${email}.`
+        : 'Usuário criado com sucesso, mas o e-mail com o link de ativação não pôde ser enviado. Peça ao colaborador para usar "Esqueci minha senha" na tela de login.',
       data: {
         id: novoId,
         emailEnviado,
@@ -898,11 +585,10 @@ router.put('/:id', requirePermission('usuarios.editar'), async (req, res) => {
     // Se o usuário era PENDENTE e agora foi aceito/aprovado para ATIVO ou AGUARDANDO_ATIVACAO, gera token e envia email de ativação
     if (targetUser.status === 'PENDENTE' && ['ATIVO', 'AGUARDANDO_ATIVACAO'].includes(status || 'ATIVO')) {
       try {
-        const rawToken = gerarTokenAtivacao();
-        const tokenHash = gerarHashToken(rawToken);
+        const { token: rawToken, tokenHash } = gerarTokenAtivacao();
         await pool.query(
           `INSERT INTO tokens_ativacao (usuario_id, token_hash, expira_em, ip_criacao)
-           VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 48 HOUR), ?)`,
+           VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ${ACTIVATION_TOKEN_EXPIRES_HOURS} HOUR), ?)`,
           [id, tokenHash, getClientIp(req)]
         );
         const baseUrl = process.env.BASE_URL || `${req.protocol}://${req.get('host')}`;
@@ -913,6 +599,7 @@ router.put('/:id', requirePermission('usuarios.editar'), async (req, res) => {
           if (sRows.length) setorNome = sRows[0].nome;
         }
         await enviarEmailAtivacaoConta({
+          token: rawToken,
           usuarioNome: nome.trim(),
           usuarioEmail: email.toLowerCase().trim(),
           linkAtivacao,
@@ -966,8 +653,11 @@ router.patch('/:id/status', requirePermission('usuarios.bloquear'), async (req, 
     const pool = getPool();
 
     // Governança: Apenas ADMIN pode alterar status de outro ADMIN
-    const [target] = await pool.query(`SELECT id, nome, email, perfil, status FROM usuarios WHERE id = ? LIMIT 1`, [id]);
-    if (target.length && ['ADMIN', 'ADMIN_GERAL'].includes(String(target[0].perfil).toUpperCase())) {
+    const [target] = await pool.query(`SELECT id, nome, email, perfil, status FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+    if (!target.length) {
+      return res.status(404).json({ success: false, message: 'Usuário não encontrado.' });
+    }
+    if (['ADMIN', 'ADMIN_GERAL'].includes(String(target[0].perfil).toUpperCase())) {
       if (!['ADMIN', 'ADMIN_GERAL'].includes(String(req.usuario.perfil).toUpperCase())) {
         return res.status(403).json({
           success: false,
@@ -984,16 +674,16 @@ router.patch('/:id/status', requirePermission('usuarios.bloquear'), async (req, 
     // Se o usuário era PENDENTE e agora foi aceito/aprovado para ATIVO ou AGUARDANDO_ATIVACAO, gera token e envia email de ativação
     if (target.length && target[0].status === 'PENDENTE' && ['ATIVO', 'AGUARDANDO_ATIVACAO'].includes(status)) {
       try {
-        const rawToken = gerarTokenAtivacao();
-        const tokenHash = gerarHashToken(rawToken);
+        const { token: rawToken, tokenHash } = gerarTokenAtivacao();
         await pool.query(
           `INSERT INTO tokens_ativacao (usuario_id, token_hash, expira_em, ip_criacao)
-           VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 48 HOUR), ?)`,
+           VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ${ACTIVATION_TOKEN_EXPIRES_HOURS} HOUR), ?)`,
           [id, tokenHash, getClientIp(req)]
         );
         const baseUrl = process.env.BASE_URL || `${req.protocol}://${req.get('host')}`;
         const linkAtivacao = `${baseUrl}/#ativar-conta?token=${encodeURIComponent(rawToken)}`;
         await enviarEmailAtivacaoConta({
+          token: rawToken,
           usuarioNome: target[0].nome,
           usuarioEmail: target[0].email,
           linkAtivacao,
@@ -1038,8 +728,11 @@ router.delete('/:id', requirePermission('usuarios.editar'), async (req, res) => 
   try {
     const pool = getPool();
     // Governança: Apenas ADMIN pode deletar outro ADMIN
-    const [target] = await pool.query(`SELECT perfil FROM usuarios WHERE id = ? LIMIT 1`, [id]);
-    if (target.length && ['ADMIN', 'ADMIN_GERAL'].includes(String(target[0].perfil).toUpperCase())) {
+    const [target] = await pool.query(`SELECT perfil FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+    if (!target.length) {
+      return res.status(404).json({ success: false, message: 'Usuário não encontrado.' });
+    }
+    if (['ADMIN', 'ADMIN_GERAL'].includes(String(target[0].perfil).toUpperCase())) {
       if (!['ADMIN', 'ADMIN_GERAL'].includes(String(req.usuario.perfil).toUpperCase())) {
         return res.status(403).json({
           success: false,

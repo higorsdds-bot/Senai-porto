@@ -234,7 +234,7 @@ router.post('/login', async (req, res) => {
 
     // Atualizar último acesso
     await pool.query(
-      `UPDATE usuarios SET ultimo_acesso = NOW(), ultimo_heartbeat = NOW() WHERE id = ?`,
+      `UPDATE usuarios SET ultimo_acesso = NOW(), ultimo_heartbeat = NOW() WHERE id = ? AND deleted_at IS NULL`,
       [usuario.id]
     );
 
@@ -316,7 +316,7 @@ router.post('/heartbeat', authMiddleware, async (req, res) => {
   try {
     const pool = getPool();
     await pool.query(
-      `UPDATE usuarios SET ultimo_heartbeat = NOW() WHERE id = ?`,
+      `UPDATE usuarios SET ultimo_heartbeat = NOW() WHERE id = ? AND deleted_at IS NULL`,
       [req.usuario.id]
     );
     return res.json({ success: true });
@@ -395,7 +395,7 @@ router.put('/alterar-senha', authMiddleware, async (req, res) => {
 
     const novoHash = await bcrypt.hash(String(nova_senha), 12);
     await pool.query(
-      `UPDATE usuarios SET senha = ?, updated_at = NOW() WHERE id = ?`,
+      `UPDATE usuarios SET senha = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`,
       [novoHash, req.usuario.id]
     );
 
@@ -466,12 +466,12 @@ router.put('/perfil', authMiddleware, async (req, res) => {
 
     if (fotoLimpa !== undefined) {
       await pool.query(
-        `UPDATE usuarios SET nome = ?, email = ?, foto_url = ?, updated_at = NOW() WHERE id = ?`,
+        `UPDATE usuarios SET nome = ?, email = ?, foto_url = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`,
         [nomeLimpo, emailLimpo, fotoLimpa, req.usuario.id]
       );
     } else {
       await pool.query(
-        `UPDATE usuarios SET nome = ?, email = ?, updated_at = NOW() WHERE id = ?`,
+        `UPDATE usuarios SET nome = ?, email = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`,
         [nomeLimpo, emailLimpo, req.usuario.id]
       );
     }
@@ -793,8 +793,7 @@ router.post('/esqueci-senha', async (req, res) => {
     }
 
     const usuario = rows[0];
-    const rawToken = gerarTokenAtivacao();
-    const tokenHash = gerarHashToken(rawToken);
+    const { token: rawToken, tokenHash } = gerarTokenAtivacao();
 
     await pool.query(
       `INSERT INTO tokens_ativacao (usuario_id, token_hash, expira_em, ip_criacao)
@@ -828,10 +827,7 @@ router.post('/esqueci-senha', async (req, res) => {
 
     return res.json({
       success: true,
-      message: msgGenerica,
-      data: {
-        linkAtivacao: (!emailStatus || !emailStatus.success) ? linkRecuperacao : null
-      }
+      message: msgGenerica
     });
   } catch (err) {
     console.error('[AUTH] esqueci-senha:', err.message);
@@ -991,8 +987,5 @@ router.post('/ativar-conta', async (req, res) => {
     return res.status(500).json({ success: false, message: 'Erro ao ativar conta. Tente novamente mais tarde.' });
   }
 });
-
-// Alias /registro para conveniência
-router.post('/registro', (req, res) => res.redirect(307, '/api/v1/auth/solicitar-cadastro'));
 
 module.exports = router;

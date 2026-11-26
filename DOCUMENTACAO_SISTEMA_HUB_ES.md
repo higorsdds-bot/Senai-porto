@@ -10,6 +10,7 @@ Serviço Nacional de Aprendizagem Industrial (SENAI)
 **Versão da Documentação:** 4.0.0 (Compatível com Versão-testeV4)  
 **Status do Sistema:** Operacional em Produção (Render + TiDB Cloud + Brevo API)  
 **Data de Emissão:** 25 de Outubro de 2026  
+**Última revisão:** 26 de Novembro de 2026  
 
 ---
 
@@ -98,17 +99,22 @@ A aplicação foi projetada para execução em nuvem moderna (PaaS/DBaaS) com su
 | `PORT` | Porta de escuta da aplicação Express | `3000` ou fornecida pelo Render |
 | `NODE_ENV` | Modo de execução do ambiente | `production` ou `development` |
 | `APP_URL` | URL canônica pública do frontend | `https://senai-porto.onrender.com` |
-| `DB_HOST` | Host do banco de dados TiDB Cloud | `gateway01.us-east-1.prod.aws.tidbcloud.com` |
+| `DB_HOST` | Host do banco de dados TiDB Cloud | `gateway01.<regiao>.prod.aws.tidbcloud.com` |
 | `DB_PORT` | Porta de conexão do banco | `4000` |
-| `DB_USER` | Usuário de autenticação do TiDB | `xxxxxxxx.root` |
-| `DB_PASS` | Senha da instância do banco | `****************` |
-| `DB_NAME` | Nome do banco de dados lógico | `hub_es_gestao` |
+| `DB_USERNAME` | Usuário de autenticação do TiDB | `xxxxxxxx.root` |
+| `DB_PASSWORD` | Senha da instância do banco | `****************` |
+| `DB_DATABASE` | Nome do banco de dados lógico | `secult_db` |
 | `DB_SSL` | Habilitação de túnel SSL/TLS | `true` (Obrigatório no TiDB Cloud) |
 | `JWT_SECRET` | Chave criptográfica para assinar tokens | `chave-secreta-de-alta-entropia-32bytes` |
 | `BREVO_API_KEY` | Chave de API v3 da Brevo para HTTPS | `xkeysib-xxxxxxxxxxxxxxxxxxxx` |
-| `BREVO_SENDER_EMAIL` | E-mail do remetente validado na Brevo | `higor.sdds@gmail.com` |
+| `BREVO_SENDER_EMAIL` | E-mail do remetente validado na Brevo | `remetente@dominio-validado.gov.br` |
 | `BREVO_SENDER_NAME` | Nome exibido como remetente | `HUB ES+ | SECULT` |
-| `ADMIN_DEFAULT_EMAIL`| E-mail de fallback do Administrador | `higor.sdds@gmail.com` |
+| `ADMIN_DEFAULT_EMAIL` | E-mail do Administrador Geral criado pelo seed | `admin@secult.es.gov.br` |
+| `ADMIN_DEFAULT_PASSWORD` | Senha do Administrador Geral criada pelo seed (apenas ambiente de teste) | `****************` |
+| `TEST_CARGO_PASSWORD` | Senha das contas de teste por cargo | `****************` |
+| `ACTIVATION_TOKEN_EXPIRES_HOURS` | Validade do link de ativação de conta | `24` |
+| `EMAIL_RATE_LIMIT` | Máximo de e-mails por hora por destinatário | `30` |
+| `JWT_EXPIRES_IN` | Validade do token de sessão | `8h` |
 
 ### 3.2. Integração com o Banco de Dados (TiDB Cloud)
 - A conexão é gerenciada por um pool singleton em `src/config/database.js`.
@@ -176,12 +182,12 @@ O sistema implementa **Controle de Acesso Baseado em Funções (Role-Based Acces
 1. **ADMIN (Super Administrador Geral):** Possui autoridade máxima irrestrita. Supervisiona os Administradores e todos os setores. Visualiza e manipula auditoria em tempo real, aprova ou rejeita novos cadastros, atribui cargos, revoga acessos e define permissões adicionais. **Regra de Governança Estrita:** Apenas usuários com perfil `ADMIN` podem criar, promover ou editar outras contas de perfil `ADMIN`.
 2. **ADMINISTRADOR (Administrador de Gestão Geral):** Responsável pela governança operacional dos módulos, aprovações administrativas gerais, relatórios consolidados e supervisão de rotinas cotidianas.
 3. **GESTOR_RH (Gestor de Recursos Humanos):** Comanda o setor de Recursos Humanos. Supervisiona analistas de RH (`ANALISTA_RH` / `RH`), emite pareceres em advertências disciplinares, gerencia comunicados internos e relatórios de colaboradores.
-4. **GESTOR_INFRA (Gestor de Infraestrutura & Redes):** Comanda o suporte técnico e a infraestrutura física/lógica do HUB ES+. Lidera os técnicos Nível 1, 2 e 3, gerencia o inventário patrimonial de equipamentos e coordena o fluxo de escalonamento técnico.
+4. **GESTOR_INFRA (Gestor de Infraestrutura & Redes):** Comanda o suporte técnico e a infraestrutura física/lógica do HUB ES+. Lidera os técnicos N1, N2 e N3, gerencia o inventário patrimonial de equipamentos e coordena o fluxo de escalonamento técnico.
 5. **GESTOR_OPERADOR (Gestor de Linha de Frente):** Comanda os operadores de atendimento e infraestrutura operacional direta, escalas de trabalho, controle de turnos e insumos operacionais.
 6. **GESTOR (Gestor Operacional Multissetorial):** Atua na coordenação geral de suprimentos, compras, eventos e limpeza com ampla autonomia operacional.
-7. **TECNICO_N3 (Suporte Especialista - Nível 3):** Suporte de infraestrutura crítica, segurança de redes, switches centrais, servidores e casos de alta complexidade.
-8. **TECNICO_N2 (Suporte de Bancada / Laboratório - Nível 2):** Diagnóstico eletrônico de hardware, manutenção corretiva de computadores/impressoras 3D, formatação e encaminhamento de laudos.
-9. **TECNICO_N1 (Suporte de Campo / Triagem - Nível 1):** Atendimento inicial rápido a chamados de usuários, testes de cabos, conectividade básica e triagem com escalonamento formal para N2/N3.
+7. **TECNICO_N3 (Suporte Especialista - N3):** Suporte de infraestrutura crítica, segurança de redes, switches centrais, servidores e casos de alta complexidade.
+8. **TECNICO_N2 (Suporte de Bancada / Laboratório - N2):** Diagnóstico eletrônico de hardware, manutenção corretiva de computadores/impressoras 3D, formatação e encaminhamento de laudos.
+9. **TECNICO_N1 (Suporte de Campo / Triagem - N1):** Atendimento inicial rápido a chamados de usuários, testes de cabos, conectividade básica e triagem com escalonamento formal para N2/N3.
 10. **ANALISTA_RH / RH (Recursos Humanos):** Analistas e assistentes de RH. Gerenciam dados funcionais, ocorrências disciplinares e, quando autorizado via permissão granular, documentos de colaboradores.
 11. **OPERADOR (Operador Padrão):** Colaborador de linha de frente. Abre chamados técnicos de ocorrência com fotos, consulta insumos para trabalho diário, agenda salas/laboratórios na Agenda Inteligente e visualiza comunicados. **Restrição de Compras:** Não possui acesso ao módulo de compras (`compras.visualizar` e `compras.criar` revogadas).
 12. **ADMINISTRACAO (Setor Administrativo):** Responsável direto pelo almoxarifado, entradas/baixas de insumos, recebimento de compras e pré-cadastro de colaboradores.
@@ -203,7 +209,7 @@ O sistema combina a herança por perfis nativos (`perfil_permissoes` e `FIXED_PR
 - **Auto-solicitação na Tela de Login:** Qualquer profissional pode submeter nome e e-mail corporativo. O usuário é inserido com status `PENDENTE` e **nenhuma senha é solicitada nesta etapa**.
 - **Notificação ao Administrador:** O sistema dispara um e-mail para o Administrador Geral informando que há uma nova solicitação pendente.
 - **Aprovação em Auditoria:** O Administrador acessa `#auditoria`, define o perfil (`OPERADOR`, `GESTOR`, etc.) e setor, e clica em "Confirmar e Liberar".
-- **Token de Uso Único:** O sistema gera um token criptográfico de alta entropia (32 bytes / 256 bits), salva seu hash SHA-256 no banco com validade de 24 horas, e envia um link exclusivo para o e-mail do usuário (`#ativar-conta?token=...`).
+- **Token de Uso Único:** O sistema gera um token criptográfico de alta entropia (32 bytes / 256 bits), salva seu hash SHA-256 no banco com validade configurável (padrão de 24 horas), e envia um link exclusivo para o e-mail do usuário (`#ativar-conta?token=...`).
 - **Definição Pessoal da Senha:** O usuário abre o link, digita sua própria senha pessoal (mínimo de 8 caracteres) e o status é promovido para `ATIVO`. O token é invalidado imediatamente após o primeiro uso.
 
 ### Módulo 2: Dashboard & Indicadores Operacionais
@@ -218,7 +224,7 @@ O sistema combina a herança por perfis nativos (`perfil_permissoes` e `FIXED_PR
 
 ### Módulo 4: Controle de Insumos & Almoxarifado
 - Cadastro de materiais com código interno, unidade de medida, quantidade atual e quantidade mínima de segurança.
-- Registro transacional imutável de movimentações: **Entrada** (reposição), **Saída** (consumo setorial) e **Baixa** (descarte/avaria).
+- Registro de movimentações por `POST /api/v1/insumos/:id/movimentar`, com os tipos **ENTRADA**, **SAIDA**, **AJUSTE** e **TRANSFERENCIA**.
 - Alertas visuais em vermelho quando o estoque atinge ou fica abaixo do limiar crítico.
 
 ### Módulo 5: Compras & Suprimentos
@@ -233,16 +239,16 @@ O sistema combina a herança por perfis nativos (`perfil_permissoes` e `FIXED_PR
 - Separação entre eventos públicos (exibidos no portal) e reuniões internas restritas.
 
 ### Módulo 7: Ocorrências Técnicas, Suporte N1/N2/N3 & Manutenção
-- Abertura de chamados com título, descrição, categoria (Elétrica, Hidráulica, TI, Estrutural), localização exata e prioridade (Baixa, Média, Alta, Urgente).
+- Abertura de chamados com local, descrição, tipo (texto livre), nível de atendimento (N1, N2 ou N3) e equipamento vinculado opcional.
 - **Vínculo Patrimonial de Equipamento:** Seleção direta do equipamento cadastrado no centro (`equipamento_id`), permitindo rastrear o histórico de falhas e manutenções do patrimônio.
 - **Recurso de Câmera/Webcam:** Permite ao colaborador capturar a evidência fotográfica da avaria diretamente pelo navegador no smartphone ou notebook, ou anexar foto da galeria.
 - **Fluxo de Atendimento em 3 Níveis (N1/N2/N3):**
   * **N1 (Campo/Triagem):** Atendimento inicial, verificação de cabos, periféricos e diagnóstico básico.
   * **N2 (Bancada/Hardware):** Troca de componentes, conserto eletrônico, manutenção de impressoras 3D e notebooks.
   * **N3 (Infraestrutura/Redes):** Servidores, infraestrutura de fibra, balanceamento de rede, switches gerenciáveis e segurança lógica.
-- **Assumir Chamado:** Técnicos autorizados assumem a responsabilidade do ticket (`tecnico_id = req.usuario.id`), alterando o status para `EM_ANDAMENTO`.
-- **Escalonamento com Parecer Técnico Obrigatório:** Ao transferir o ticket para outro nível, o sistema exige um parecer técnico detalhado (`parecer_tecnico`), que fica gravado no chamado e auditado (`ESCALONAR_OCORRENCIA`).
-- Fluxo de status: `ABERTO` $\rightarrow$ `EM_ANDAMENTO` $\rightarrow$ `RESOLVIDO` $\rightarrow$ `CANCELADO`.
+- **Assumir Chamado:** Técnicos autorizados assumem a responsabilidade do ticket (`responsavel_id = req.usuario.id`), alterando o status para `em_andamento`.
+- **Escalonamento com Parecer Técnico:** Ao transferir o ticket para outro nível, o sistema registra o parecer técnico detalhado (`parecer_tecnico`) quando informado, gravado no chamado e auditado (`ESCALONAR_OCORRENCIA`). O backend ainda não exige o parecer (pendência registrada em `AUDITORIA.md`, seção K).
+- Fluxo de status: `aberto` $\rightarrow$ `em_andamento` $\rightarrow$ `resolvido` (valores em minúsculas). Ao resolver um chamado com equipamento vinculado, o equipamento volta para `bom`.
 
 ### Módulo 8: Central de Comunicação
 - Publicação de informativos, avisos de manutenção programada e comunicados urgentes da direção.
@@ -253,11 +259,11 @@ O sistema combina a herança por perfis nativos (`perfil_permissoes` e `FIXED_PR
 - Checklist dinâmico com confirmação de realização, horário e operador responsável.
 
 ### Módulo 10: Controle Patrimonial de Equipamentos & Integração com Ocorrências
-- Cadastro de equipamentos (computadores, projetores, impressoras 3D, câmeras, ferramentas) com número de patrimônio e status (Em Uso, Disponível, Em Manutenção, Baixado).
+- Cadastro de equipamentos (computadores, projetores, impressoras 3D, câmeras, ferramentas) com número de patrimônio e estado (`bom`, `manutencao`, `descartado`). Notas fiscais, movimentações, histórico e baixa de equipamentos existem na Function D1 (Cloudflare), não no backend Express.
 - **Histórico Integrado de Manutenções:** Equipamentos com ocorrências técnicas vinculadas exibem a rastreabilidade completa das falhas e manutenções realizadas pelas equipes N1, N2 e N3.
 
-### Módulo 11: Auditoria, Monitoramento & Governança (Admin Only)
-- **Heartbeat em Tempo Real:** A cada 2 minutos, o frontend envia um sinal assíncrono para o backend atualizando o timestamp de presença do usuário. O painel exibe se o operador está "Online" ou o horário do último acesso.
+### Módulo 11: Auditoria, Monitoramento & Governança (ADMIN, ADMINISTRADOR ou `auditoria.visualizar`)
+- **Heartbeat em Tempo Real:** A cada 60 segundos, o frontend envia um sinal assíncrono para o backend atualizando o timestamp de presença do usuário. O painel exibe se o operador está "Online" ou o horário do último acesso.
 - **Trilha de Auditoria Geral:** Tabela que armazena todas as inserções, edições e exclusões realizadas no sistema com data/hora, ID do usuário, nome, endereço IP e navegador (User-Agent).
 - **Diagnóstico de E-mail:** Interface dedicada para envio de teste em tempo real, validando o provedor e exibindo os IDs de entrega da Brevo API.
 
@@ -303,7 +309,7 @@ O sistema combina a herança por perfis nativos (`perfil_permissoes` e `FIXED_PR
 | **Nome** | Abrir Chamado Técnico de Manutenção com Foto |
 | **Ator Primário** | Colaborador Autenticado (qualquer perfil exceto Visitante) |
 | **Pré-condição** | Usuário logado e com permissão `ocorrencias.criar`. |
-| **Fluxo Principal** | 1. O usuário clica no menu "Ocorrências" (`#ocorrencias`) e clica em "Nova Ocorrência".<br>2. O usuário preenche Título, Categoria, Localização, Prioridade e Descrição do problema.<br>3. O usuário opta por ligar a câmera do dispositivo (webcam) e clica em "Capturar Foto", ou seleciona um arquivo de imagem da galeria.<br>4. O sistema pré-visualiza a foto capturada.<br>5. O usuário clica em "Salvar Ocorrência".<br>6. O frontend envia a requisição multipart para o backend, que salva a foto no disco e registra a ocorrência no banco de dados com status `ABERTO`.<br>7. O chamado passa a ser exibido no painel de manutenções e o dashboard é incrementado. |
+| **Fluxo Principal** | 1. O usuário clica no menu "Ocorrências" (`#ocorrencias`) e clica em "Nova Ocorrência".<br>2. O usuário preenche Título, Categoria, Localização, Prioridade e Descrição do problema.<br>3. O usuário opta por ligar a câmera do dispositivo (webcam) e clica em "Capturar Foto", ou seleciona um arquivo de imagem da galeria.<br>4. O sistema pré-visualiza a foto capturada.<br>5. O usuário clica em "Salvar Ocorrência".<br>6. O frontend envia a requisição multipart para o backend, que salva a foto no disco e registra a ocorrência no banco de dados com status `aberto`.<br>7. O chamado passa a ser exibido no painel de manutenções e o dashboard é incrementado. |
 | **Pós-condição** | Chamado registrado com identificador numérico, foto indexada e trilha de auditoria criada. |
 
 ---
@@ -313,10 +319,10 @@ O sistema combina a herança por perfis nativos (`perfil_permissoes` e `FIXED_PR
 | Elemento | Descrição |
 | :--- | :--- |
 | **Identificador** | **UC04** |
-| **Nome** | Registrar Saída / Baixa de Insumo no Almoxarifado |
+| **Nome** | Registrar Saída de Insumo no Almoxarifado |
 | **Ator Primário** | Almoxarife / Colaborador Autorizado (`ADMIN`, `ADMINISTRACAO`) |
 | **Pré-condição** | Item cadastrado previamente no catálogo de insumos. |
-| **Fluxo Principal** | 1. O usuário acessa o módulo "Insumos" (`#insumos`).<br>2. Localiza o item desejado pelo campo de busca ou código.<br>3. Clica em "Registrar Movimentação".<br>4. Seleciona o tipo `SAIDA` ou `BAIXA`, informa a quantidade, o setor de destino e uma justificativa.<br>5. O sistema subtrai a quantidade do saldo atual em transação no banco.<br>6. Caso a quantidade resultante seja menor ou igual à quantidade mínima definida, o sistema marca o item com bandeira de atenção vermelha.<br>7. A movimentação é registrada com sucesso no histórico histórico imutável. |
+| **Fluxo Principal** | 1. O usuário acessa o módulo "Insumos" (`#insumos`).<br>2. Localiza o item desejado pelo campo de busca ou código.<br>3. Clica em "Registrar Movimentação".<br>4. Seleciona o tipo `SAIDA`, informa a quantidade, o setor de destino e uma justificativa.<br>5. O sistema subtrai a quantidade do saldo atual em transação no banco.<br>6. Caso a quantidade resultante seja menor ou igual à quantidade mínima definida, o sistema marca o item com bandeira de atenção vermelha.<br>7. A movimentação é registrada com sucesso no histórico de movimentações. |
 | **Fluxo de Exceção** | **5a. Quantidade superior ao saldo:** O sistema impede a operação e retorna o erro "Saldo insuficiente em estoque". |
 | **Pós-condição** | Estoque atualizado, histórico de movimentação persistido e alertas de reposição disparados se aplicável. |
 
@@ -392,7 +398,7 @@ O banco de dados utiliza a engine relacional padrão do MySQL 8.0 / TiDB. Todas 
 │ id (PK)          │      │ id (PK)          │       │ id (PK)          │
 │ usuario_id (FK)  │      │ nome             │       │ usuario_id (FK)  │
 │ equipamento_id(FK│      │ categoria        │       │ titulo           │
-│ tecnico_id (FK)  │      │ quantidade_atual │       │ espaco_nome      │
+│ responsavel_id   │      │ quantidade_atual │       │ espaco_nome      │
 │ nivel_atendiment │      │ estoque_minimo   │       │ data_inicio      │
 │ titulo           │      │ unidade_medida   │       │ data_fim         │
 │ descricao        │      │ deleted_at       │       │ status           │
@@ -414,11 +420,11 @@ O banco de dados utiliza a engine relacional padrão do MySQL 8.0 / TiDB. Todas 
 
 ### 7.1. Principais Tabelas:
 - **`usuarios`**: Armazena as contas, hashes bcrypt de senha, vínculos com setores, status (`PENDENTE`, `AGUARDANDO_ATIVACAO`, `ATIVO`, `INATIVO`) e timestamp do heartbeat.
-- **`usuario_permissoes`**: Permissões granulares adicionais concedidas pontualmente a colaboradores específicos (ex: liberação de documentos para o RH).
+- **`usuario_permissoes`**: Permissões granulares adicionais concedidas pontualmente a colaboradores específicos (ex: liberação de documentos para o RH). Remoções são soft delete (`deleted_at`); reconceder reativa a mesma linha.
 - **`setores`**: Unidades organizacionais do HUB ES+ (Direção, Recursos Humanos, Infraestrutura & Redes, Almoxarifado, TI, Comunicação, Operações, etc.).
 - **`tokens_ativacao`**: Armazena os hashes SHA-256 dos links de ativação, validade e flag de utilização (`usado_em`).
 - **`auditoria`**: Registra permanentemente todas as operações administrativas, alterações cadastrais e acessos.
-- **`ocorrencias`**: Chamados de manutenção com suporte a fotos, nível de atendimento (`N1`, `N2`, `N3`), equipamento vinculado (`equipamento_id`), técnico responsável (`tecnico_id`) e parecer técnico (`parecer_tecnico`).
+- **`ocorrencias`**: Chamados de manutenção com suporte a fotos, nível de atendimento (`N1`, `N2`, `N3`), equipamento vinculado (`equipamento_id`), responsável técnico (`responsavel_id`) e parecer técnico (`parecer_tecnico`).
 - **`insumos` & `movimentacoes_insumos`**: Saldo de almoxarifado e kardex eletrônico de movimentações.
 - **`compras` & `itens_compra`**: Requisições de suprimentos, cotações e status de pedidos.
 - **`eventos`**: Calendário de reservas e utilização de salas e auditório.
@@ -438,29 +444,31 @@ Todas as rotas estão montadas sob o prefixo `/api/v1/`.
 | `POST` | `/api/v1/auth/login` | Público | Autenticação via e-mail e senha. Retorna Token JWT e perfil. |
 | `POST` | `/api/v1/auth/solicitar-cadastro` | Público | Auto-solicitação de acesso por novos colaboradores. |
 | `GET` | `/api/v1/auth/verificar-token-ativacao` | Público | Validação prévia da legitimidade e validade de um link de ativação. |
-| `POST` | `/api/v1/auth/concluir-ativacao` | Público | Definição da senha pessoal do usuário e ativação definitiva da conta. |
+| `POST` | `/api/v1/auth/ativar-conta` | Público | Definição da senha pessoal do usuário (mínimo de 8 caracteres) e ativação definitiva da conta. |
 | `POST` | `/api/v1/auth/heartbeat` | Autenticado | Sinal de presença assíncrono para status online no monitor de auditoria. |
 | `GET` | `/api/v1/dashboard/metricas` | Autenticado | Retorna totais consolidados de insumos, ocorrências, agenda e alertas. |
-| `GET` | `/api/v1/usuarios` | `usuarios.visualizar` | Listagem paginada e filtrada de usuários do sistema. |
+| `GET` | `/api/v1/usuarios` | Autenticado | Listagem de usuários para preencher formulários (qualquer usuário logado). |
 | `GET` | `/api/v1/usuarios/permissoes-disponiveis` | Autenticado | Lista o catálogo de permissões para concessão granular. |
 | `POST` | `/api/v1/usuarios` | `usuarios.criar` | Cadastro direto de colaborador pelo administrador (com permissões granulares). |
 | `PUT` | `/api/v1/usuarios/:id` | `usuarios.editar` | Atualização cadastral de colaborador e suas permissões adicionais. |
-| `DELETE`| `/api/v1/usuarios/:id` | `usuarios.excluir` | Exclusão lógica (`soft delete`) de usuário. |
-| `GET` | `/api/v1/auditoria` | `ADMIN` / `auditoria.visualizar` | Listagem geral da trilha de logs e eventos auditados. |
-| `GET` | `/api/v1/auditoria/solicitacoes-pendentes` | `ADMIN` / `auditoria.visualizar` | Lista solicitações de cadastro aguardando parecer. |
-| `POST` | `/api/v1/auditoria/solicitacoes/:id/aprovar`| `ADMIN` / `auditoria.aprovar` | Aprova acesso, perfil, setor e permissões adicionais, gerando token SHA-256. |
-| `POST` | `/api/v1/auditoria/solicitacoes/:id/rejeitar`| `ADMIN` / `auditoria.aprovar` | Rejeita pedido com justificativa e notifica por e-mail. |
-| `POST` | `/api/v1/auditoria/usuarios/:id/reenviar-ativacao`| `ADMIN` / `auditoria.aprovar` | Invalida token anterior e gera novo link de ativação. |
-| `POST` | `/api/v1/auditoria/testar-email` | `ADMIN` / `auditoria.visualizar` | Dispara diagnóstico em tempo real via Brevo API HTTPS. |
+| `DELETE`| `/api/v1/usuarios/:id` | `usuarios.editar` | Exclusão lógica (`soft delete`) de usuário. Não é possível excluir a própria conta. |
+| `GET` | `/api/v1/auditoria` | ADMIN/ADMINISTRADOR ou `auditoria.visualizar` | Listagem geral da trilha de logs e eventos auditados. |
+| `GET` | `/api/v1/auditoria/solicitacoes-pendentes` | ADMIN/ADMINISTRADOR ou `auditoria.visualizar` | Lista solicitações de cadastro aguardando parecer. |
+| `POST` | `/api/v1/auditoria/solicitacoes/:id/aprovar` | ADMIN/ADMINISTRADOR ou `auditoria.visualizar`, e `usuarios.aprovar` | Aprova acesso, perfil, setor e permissões adicionais. Status final `AGUARDANDO_ATIVACAO`, com token SHA-256 e e-mail de ativação. Só o ADMIN aprova contas `ADMIN`. |
+| `POST` | `/api/v1/auditoria/solicitacoes/:id/rejeitar` | ADMIN/ADMINISTRADOR ou `auditoria.visualizar`, e `usuarios.aprovar` | Rejeita pedido com justificativa (status `REJEITADO`, soft delete) e notifica por e-mail. Só o ADMIN rejeita contas `ADMIN`. |
+| `POST` | `/api/v1/auditoria/usuarios/:id/reenviar-ativacao` | ADMIN/ADMINISTRADOR ou `auditoria.visualizar`, e `usuarios.aprovar` | Invalida token anterior e gera novo link de ativação. |
+| `POST` | `/api/v1/auditoria/testar-email` | ADMIN/ADMINISTRADOR ou `auditoria.visualizar` | Dispara diagnóstico em tempo real via Brevo API HTTPS. |
 | `GET` | `/api/v1/ocorrencias` | `ocorrencias.visualizar` | Listagem de ocorrências técnicas, níveis e equipamentos. |
 | `POST` | `/api/v1/ocorrencias` | `ocorrencias.criar` | Abertura de ocorrência com upload/câmera, equipamento e nível inicial. |
-| `PATCH`| `/api/v1/ocorrencias/:id/assumir` | `ocorrencias.atender` | Técnico assume formalmente a responsabilidade do ticket. |
-| `PATCH`| `/api/v1/ocorrencias/:id/escalonar` | `ocorrencias.atender` | Escalonamento entre níveis N1/N2/N3 com parecer técnico obrigatório. |
-| `PUT` | `/api/v1/ocorrencias/:id/status` | `ocorrencias.atender` | Atualização de status da ocorrência (Em andamento / Resolvido). |
+| `PATCH`| `/api/v1/ocorrencias/:id/assumir` | `ocorrencias.assumir` ou `ocorrencias.editar` | Técnico assume formalmente a responsabilidade do ticket (`responsavel_id`). |
+| `PATCH`| `/api/v1/ocorrencias/:id/escalonar` | `ocorrencias.escalonar` ou `ocorrencias.editar` | Escalonamento entre níveis N1/N2/N3 com parecer técnico (recomendado; não exigido pelo backend). |
+| `PATCH`| `/api/v1/ocorrencias/:id/status` | `ocorrencias.editar`, `ocorrencias.atender` ou `ocorrencias.fechar` | Atualização de status (`aberto`, `em_andamento`, `resolvido`) com `parecer_tecnico` opcional. Ao resolver, restaura o equipamento para `bom`. |
+| `GET` | `/api/v1/ocorrencias/:id/foto` | `ocorrencias.visualizar` | Foto da ocorrência (`Cache-Control: private`). |
 | `GET` | `/api/v1/insumos` | `insumos.visualizar` | Catálogo de materiais e saldos de almoxarifado. |
-| `POST` | `/api/v1/insumos/:id/movimentar` | `insumos.movimentar` | Registro de entrada, saída ou baixa de estoque. |
-| `GET` | `/api/v1/agenda/eventos` | `agenda.visualizar` | Listagem de reservas e ocupação de espaços. |
-| `POST` | `/api/v1/agenda/eventos` | `agenda.criar` | Nova reserva com checagem de conflitos. |
+| `POST` | `/api/v1/insumos/:id/movimentar` | `insumos.movimentar` ou `insumos.baixar` | Registro de movimentação de estoque (ENTRADA, SAIDA, AJUSTE ou TRANSFERENCIA). |
+| `GET` | `/api/v1/eventos` | `eventos.visualizar` | Listagem de reservas e ocupação de espaços. |
+| `POST` | `/api/v1/eventos` | `eventos.criar` | Nova reserva com checagem de conflitos. |
+| `GET` | `/api/v1/equipamentos/:id/foto` | `equipamentos.visualizar` | Foto do equipamento (`Cache-Control: private`). Na Function D1, exige JWT. |
 | `GET` | `/api/v1/publico/eventos` | Público | Consulta pública dos eventos e palestras abertas do HUB. |
 | `GET` | `/api/v1/publico/comunicados`| Público | Consulta pública dos informes oficiais do centro. |
 
@@ -477,7 +485,7 @@ Todas as rotas estão montadas sob o prefixo `/api/v1/`.
 5. **Prevenção contra XSS e CSRF:** Tokens JWT trafegam exclusivamente nos cabeçalhos `Authorization: Bearer`, neutralizando ataques comuns de CSRF baseados em cookies.
 6. **Integridade de Auditoria:** Registros da tabela `auditoria` são estritamente de escrita (`INSERT-only`). Nenhuma rota da aplicação permite alteração ou exclusão de registros auditados.
 7. **Isolamento de Sessão Multi-Aba (Anti-Contaminação):** Priorização de `sessionStorage` para segregação de tokens e perfis entre abas do mesmo navegador, prevenindo que recarregamentos com F5 sobrescrevam a conta ativa com outra sessão em testes simultâneos ou cenários multiusuário.
-8. **Resiliência a Concorrência & Cache de Autorização:** Cache em memória de 30 segundos (`_userAuthCache`) e de permissões com TTL de 5 minutos, e dimensionamento do pool MySQL2 com 40 conexões e keep-alive preventivo, garantindo estabilidade e fluidez durante requisições simultâneas de múltiplas contas sem sobrecarga no TiDB Cloud.
+8. **Resiliência a Concorrência & Cache de Autorização:** Cache em memória de 30 segundos (`_userAuthCache`) e de permissões com TTL de 5 minutos (permissões extras por usuário: 1 minuto), e dimensionamento do pool MySQL2 com 40 conexões e keep-alive preventivo, garantindo estabilidade e fluidez durante requisições simultâneas de múltiplas contas sem sobrecarga no TiDB Cloud.
 9. **Governança Estrita de Contas Master:** Apenas o perfil `ADMIN` tem prerrogativa para cadastrar, editar, promover ou alterar outros usuários com o perfil `ADMIN`, impedindo que perfis intermediários (`ADMINISTRADOR`, `GESTOR`) elevem privilégios indevidamente.
 10. **Concessão Granular Dinâmica e Cache Invalidation:** Concessões pontuais em `usuario_permissoes` contam com invalidação imediata de cache (`clearUserPermCache`), propagando os novos acessos setoriais (ex: RH em Documentos) instantaneamente.
 
@@ -487,14 +495,14 @@ Todas as rotas estão montadas sob o prefixo `/api/v1/`.
 
 Para viabilizar baterias abrangentes de homologação de fluxos, validação de transições hierárquicas e inspeção de telas por cargo, a plataforma incorpora ferramentas dedicadas a testes e controle de qualidade:
 
-1. **Seletor de Login Rápido por Cargo:** Na interface de autenticação, um painel lateral permite selecionar qualquer um dos 15 cargos ativos do HUB ES+ e autenticar em um único clique sem necessidade de digitação manual de credenciais.
+1. **Seletor de Login Rápido por Cargo:** Na tela de login, o seletor "Login Rápido por Cargo" preenche automaticamente as credenciais de qualquer um dos 15 cargos ativos do HUB ES+. Basta clicar em "Entrar no Sistema", sem digitação manual de credenciais.
 2. **Matriz de Contas de Teste Padronizadas:**
-   - Senha universal de homologação: `Teste@123`
+   - Senha padrão de homologação: `Teste@2026!` (ADMIN: `Admin@Secult2026!`)
    - 15 contas ativas cobrindo toda a pirâmide organizacional:
-     - Governança: `admin.geral@hubes.gov.br`, `admin@hubes.gov.br`, `administracao@hubes.gov.br`
-     - Gestão: `gestor@hubes.gov.br`, `gestor.rh@hubes.gov.br`, `gestor.infra@hubes.gov.br`, `gestor.operador@hubes.gov.br`
-     - Suporte Especializado: `tecnico.n3@hubes.gov.br`, `tecnico.n2@hubes.gov.br`, `tecnico.n1@hubes.gov.br`, `tecnico@hubes.gov.br`
-     - Especialistas e Apoio: `analista.rh@hubes.gov.br`, `rh@hubes.gov.br`, `operador@hubes.gov.br`, `limpeza@hubes.gov.br`
+     - Governança: `admin@secult.es.gov.br`, `administrador@secult.es.gov.br`, `administracao@secult.es.gov.br`
+     - Gestão: `gestor@secult.es.gov.br`, `gestor.rh@secult.es.gov.br`, `gestor.infra@secult.es.gov.br`, `gestor.operador@secult.es.gov.br`
+     - Suporte Especializado: `tecnico.n3@secult.es.gov.br`, `tecnico.n2@secult.es.gov.br`, `tecnico.n1@secult.es.gov.br`, `tecnico@secult.es.gov.br`
+     - Especialistas e Apoio: `analista.rh@secult.es.gov.br`, `rh@secult.es.gov.br`, `operador@secult.es.gov.br`, `limpeza@secult.es.gov.br`
 3. **Auto-Provisionamento no Backend:** Caso os registros de teste ainda não existam no TiDB Cloud, o manipulador de login cria a conta sob demanda em tempo de execução, garantindo testes contínuos sem bloqueios.
 4. **Resiliência a Auditorias Massivas:** O rate limit da rota de login foi ajustado para tolerar até 60 requisições a cada 15 minutos, permitindo alternância ágil entre múltiplos cargos sem bloqueios por falso positivo.
 

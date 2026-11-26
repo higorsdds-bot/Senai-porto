@@ -572,7 +572,7 @@ async function loadPermissoesCustomizadasUsuario(usuarioId) {
       `SELECT p.chave, up.concedida
        FROM usuario_permissoes up
        JOIN permissoes p ON p.id = up.permissao_id
-       WHERE up.usuario_id = ?`,
+       WHERE up.usuario_id = ? AND up.deleted_at IS NULL`,
       [uid]
     );
 

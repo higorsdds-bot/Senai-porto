@@ -235,7 +235,7 @@ router.post('/:id/movimentar', requireAnyPermission('insumos.movimentar', 'insum
       else if (tipo === 'TRANSFERENCIA') novaQtd = insumo.quantidade; // Estoque global inalterado, deslocamento de localidade
       else novaQtd = qtd;
 
-      await conn.query(`UPDATE insumos SET quantidade = ?, updated_at = NOW() WHERE id = ?`, [novaQtd, req.params.id]);
+      await conn.query(`UPDATE insumos SET quantidade = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`, [novaQtd, req.params.id]);
       await conn.query(
         `INSERT INTO estoque_movimentacoes (insumo_id, usuario_id, tipo, quantidade, local_origem, local_destino, observacao) VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [

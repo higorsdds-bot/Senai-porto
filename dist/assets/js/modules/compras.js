@@ -454,10 +454,14 @@ window.ComprasModule = {
       title: 'Excluir Solicitação?',
       message: 'Tem certeza que deseja cancelar e excluir esta requisição de compra?',
       onConfirm: async () => {
-        // TODO: conectar endpoint DELETE /compras/:id
-        await window.API.deleteCompra(id);
+        try {
+          await window.API.deleteCompra(id);
+        } catch (err) {
+          window.UI.toast({ title: 'Não foi possível excluir', message: err?.message || 'Falha ao remover a solicitação.', type: 'error' });
+          return;
+        }
         window.UI.toast({ title: 'Pedido Removido', message: 'A solicitação foi excluída.', type: 'warning' });
-        await this.render(container);
+        try { await this.render(container); } catch (_) { }
       }
     });
   }

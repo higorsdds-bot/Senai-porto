@@ -229,7 +229,7 @@ const aceitarAdvertenciaHandler = async (req, res) => {
     await pool.query(
       `UPDATE advertencias 
        SET status = 'APLICADA', homologador_id = ?, motivo_decisao = ?, data_decisao = NOW()
-       WHERE id = ?`,
+       WHERE id = ? AND deleted_at IS NULL`,
       [req.usuario.id, parecerFinal, req.params.id]
     );
 
@@ -284,7 +284,7 @@ router.post('/:id/rejeitar', async (req, res) => {
     await pool.query(
       `UPDATE advertencias 
        SET status = 'REJEITADA', homologador_id = ?, motivo_decisao = ?, data_decisao = NOW()
-       WHERE id = ?`,
+       WHERE id = ? AND deleted_at IS NULL`,
       [req.usuario.id, motivo_decisao.trim(), req.params.id]
     );
 
@@ -336,7 +336,7 @@ router.post('/:id/revogar', async (req, res) => {
     await pool.query(
       `UPDATE advertencias 
        SET status = 'REVOGADA', homologador_id = ?, motivo_decisao = ?, data_decisao = NOW()
-       WHERE id = ?`,
+       WHERE id = ? AND deleted_at IS NULL`,
       [req.usuario.id, motivo_decisao.trim(), req.params.id]
     );
 

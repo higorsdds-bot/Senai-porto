@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS usuario_permissoes (
   usuario_id   INTEGER NOT NULL,
   permissao_id INTEGER NOT NULL,
   concedida    INTEGER NOT NULL DEFAULT 1,
+  deleted_at   DATETIME,
   created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE,
   FOREIGN KEY (permissao_id) REFERENCES permissoes(id) ON DELETE CASCADE,

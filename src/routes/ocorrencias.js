@@ -55,6 +55,13 @@ const uploadFields = upload.fields([
 
 router.use(authMiddleware);
 
+// Padroniza a caixa do status de ocorrência (aceita 'RESOLVIDO', 'Em Andamento', 'em-andamento').
+// O banco e o frontend usam sempre minúsculas: aberto | em_andamento | resolvido.
+function normalizarStatusOcorrencia(status) {
+  if (status === undefined || status === null || status === '') return status;
+  return String(status).trim().toLowerCase().replace(/[\s-]+/g, '_');
+}
+
 // Helper para salvar foto enviada em Base64 (ex: webcam direta no navegador)
 function salvarBase64Foto(base64String) {
   if (!base64String || typeof base64String !== 'string') return null;
@@ -116,7 +123,7 @@ router.get('/', requirePermission('ocorrencias.visualizar'), async (req, res) =>
 
 
 // ─── GET /api/v1/ocorrencias/:id/foto ───────────────────────────────────────
-router.get('/:id/foto', async (req, res) => {
+router.get('/:id/foto', requirePermission('ocorrencias.visualizar'), async (req, res) => {
   try {
     const pool = getPool();
     const [rows] = await pool.query('SELECT foto_url FROM ocorrencias WHERE id = ? AND deleted_at IS NULL LIMIT 1', [req.params.id]);
@@ -128,7 +135,8 @@ router.get('/:id/foto', async (req, res) => {
     const mime = match[1];
     const buf = Buffer.from(match[2], 'base64');
     res.setHeader('Content-Type', mime);
-    res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+    // private: recurso autenticado (URL carrega ?token=), não deve ir para caches compartilhados
+    res.setHeader('Cache-Control', 'private, max-age=86400, stale-while-revalidate=604800');
     return res.send(buf);
   } catch (err) {
     return res.status(500).send('Erro ao carregar foto.');
@@ -266,7 +274,8 @@ router.post('/', requirePermission('ocorrencias.criar'), (req, res, next) => {
 
 // ─── PUT /api/v1/ocorrencias/:id ─────────────────────────────────────────────
 router.put('/:id', requirePermission('ocorrencias.editar'), async (req, res) => {
-  const { local, descricao, tipo, responsavel_id, status, nivel_atendimento, equipamento_id, parecer_tecnico } = req.body;
+  const { local, descricao, tipo, responsavel_id, nivel_atendimento, equipamento_id, parecer_tecnico } = req.body;
+  const status = normalizarStatusOcorrencia(req.body.status);
   if (!local || String(local).trim().length < 3) {
     return res.status(422).json({ success: false, message: 'Local inválido.', errors: { local: 'Mínimo 3 caracteres.' } });
   }
@@ -421,18 +430,32 @@ router.patch('/:id/escalonar', requireAnyPermission('ocorrencias.escalonar', 'oc
 
 // ─── PATCH /api/v1/ocorrencias/:id/status ───────────────────────────────────
 router.patch('/:id/status', requireAnyPermission('ocorrencias.editar', 'ocorrencias.atender', 'ocorrencias.fechar'), async (req, res) => {
-  const { status } = req.body;
+  const status = normalizarStatusOcorrencia(req.body.status);
   const validos = ['aberto', 'em_andamento', 'resolvido'];
   if (!validos.includes(status)) {
     return res.status(422).json({ success: false, message: 'Status inválido.' });
   }
   try {
     const pool = getPool();
-    const [current] = await pool.query(`SELECT status, equipamento_id FROM ocorrencias WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [req.params.id]);
+    const [current] = await pool.query(`SELECT status, equipamento_id, parecer_tecnico FROM ocorrencias WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [req.params.id]);
     if (!current.length) {
       return res.status(404).json({ success: false, message: 'Ocorrência não encontrada.' });
     }
-    await pool.query(`UPDATE ocorrencias SET status = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`, [status, req.params.id]);
+
+    // Parecer técnico informado na mudança de status (obrigatório no frontend ao resolver)
+    // é anexado ao histórico do chamado, no mesmo formato do escalonamento.
+    const parecerInformado = req.body.parecer_tecnico ? String(req.body.parecer_tecnico).trim() : '';
+    if (parecerInformado) {
+      const entrada = `[${new Date().toLocaleString('pt-BR')}] Status alterado para ${status} por ${req.usuario.nome}:\n${parecerInformado}\n`;
+      const parecerAtual = current[0].parecer_tecnico || '';
+      const parecerAtualizado = parecerAtual ? `${parecerAtual}\n${entrada}` : entrada;
+      await pool.query(
+        `UPDATE ocorrencias SET status = ?, parecer_tecnico = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`,
+        [status, parecerAtualizado, req.params.id]
+      );
+    } else {
+      await pool.query(`UPDATE ocorrencias SET status = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`, [status, req.params.id]);
+    }
 
     // Se resolvido e houver equipamento vinculado, restaura estado para 'bom'
     if (status === 'resolvido' && current[0].equipamento_id) {
@@ -447,7 +470,7 @@ router.patch('/:id/status', requireAnyPermission('ocorrencias.editar', 'ocorrenc
       acao: 'ALTERAR_STATUS_OCORRENCIA',
       entidade: 'ocorrencias',
       entidade_id: parseInt(req.params.id),
-      descricao: `Status da ocorrência #${req.params.id} alterado de "${current[0]?.status}" para "${status}".`,
+      descricao: `Status da ocorrência #${req.params.id} alterado de "${current[0]?.status}" para "${status}".${parecerInformado ? ` Parecer: ${parecerInformado}` : ''}`,
       ip: getClientIp(req),
       user_agent: req.headers['user-agent']
     });
@@ -463,23 +486,13 @@ router.patch('/:id/status', requireAnyPermission('ocorrencias.editar', 'ocorrenc
 router.delete('/:id', requirePermission('ocorrencias.excluir'), async (req, res) => {
   try {
     const pool = getPool();
-    const [rows] = await pool.query(
-      `SELECT foto_url, anexo_url FROM ocorrencias WHERE id = ? LIMIT 1`,
-      [req.params.id]
-    );
-
-    await pool.query(`UPDATE ocorrencias SET deleted_at = NOW() WHERE id = ? AND deleted_at IS NULL`, [req.params.id]);
-
-    // Remove arquivos físicos com segurança
-    const uploadBase = path.join(__dirname, '..', '..');
-    if (rows[0]?.foto_url) {
-      const arqFoto = path.join(uploadBase, rows[0].foto_url.replace('/uploads/', (process.env.UPLOAD_DIR || 'uploads') + '/'));
-      fs.unlink(arqFoto, () => { });
+    const [result] = await pool.query(`UPDATE ocorrencias SET deleted_at = NOW() WHERE id = ? AND deleted_at IS NULL`, [req.params.id]);
+    if (!result.affectedRows) {
+      return res.status(404).json({ success: false, message: 'Ocorrência não encontrada.' });
     }
-    if (rows[0]?.anexo_url) {
-      const arqAnexo = path.join(uploadBase, rows[0].anexo_url.replace('/uploads/', (process.env.UPLOAD_DIR || 'uploads') + '/'));
-      fs.unlink(arqAnexo, () => { });
-    }
+
+    // Soft delete: foto e anexo (evidências) são preservados em disco para permitir
+    // restauração e auditoria. Não há remoção física de arquivos aqui.
 
     await registrarAuditoria({
       usuario_id: req.usuario.id,

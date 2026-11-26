@@ -259,6 +259,9 @@ Evoluir o esquema do banco de forma segura, incremental e idempotente sem quebra
    - Associe a permissão aos perfis competentes no objeto `PERFIL_PERMISSOES` (`ADMIN`, `GESTOR`, etc.).
 4. **Atualizar o Script de Migração do `package.json`:**
    - Adicione o novo arquivo ao script `"migrate"` para que `npm run migrate` execute todas as etapas.
+5. **Soft delete em tabelas de vínculo (exemplo real):**
+   - A tabela `usuario_permissoes` recebeu a coluna `deleted_at` pela migração `src/database/migrate-soft-delete-usuario-permissoes.js` (último passo do `npm run migrate`). Revogar uma permissão grava `deleted_at`; reconceder reativa a linha com `ON DUPLICATE KEY UPDATE concedida = 1, deleted_at = NULL`.
+   - A definição correspondente deve constar em `src/database/schema.sql`.
 
 ---
 
@@ -269,29 +272,33 @@ Garantir o ciclo de vida completo de acesso e segurança dos usuários.
 
 #### Procedimento Passo a Passo
 1. **Solicitação de Cadastro:**
-   - O usuário preenche nome, e-mail, senha e setor.
+   - O usuário preenche nome e e-mail corporativo. **Nenhuma senha é solicitada nesta etapa**: o backend grava uma senha placeholder, e o próprio usuário define a senha pessoal na ativação.
    - Endpoint: `POST /api/v1/auth/solicitar-cadastro`.
-   - O usuário é criado com `perfil = 'OPERADOR'` e `status = 'PENDENTE'`.
+   - O usuário é criado com `perfil = 'OPERADOR'` e `status = 'PENDENTE'`. Solicitações de contas rejeitadas anteriormente reativam a conta como `PENDENTE`.
 2. **Bloqueio de Contas Não Aprovadas:**
    - Em `src/routes/auth.js` (`POST /login`), qualquer tentativa com conta `PENDENTE` recebe HTTP 403:
      `"Sua solicitação de cadastro está pendente de aprovação por um administrador."`
-   - Contas `INATIVO` ou `BLOQUEADO` recebem HTTP 401.
+   - Contas `INATIVO` e `BLOQUEADO` recebem HTTP 401. Contas `AGUARDANDO_ATIVACAO` e `REJEITADO` recebem HTTP 403.
 3. **Aprovação pelo Administrador:**
    - No módulo **Auditoria & Governança** (`assets/js/modules/auditoria.js`), a aba **Solicitações de Cadastro** lista todos com status `PENDENTE`.
    - O Admin clica em **Aprovar**, escolhe o Perfil (`GESTOR`, `OPERADOR`, etc.) e o Setor.
-   - Endpoint: `PATCH /api/v1/auditoria/usuarios-pendentes/:id/aprovar`.
-   - O status é alterado para `ATIVO` e uma auditoria de `APROVAR_CADASTRO` é registrada.
+   - Endpoint: `POST /api/v1/auditoria/solicitacoes/:id/aprovar` (exige `usuarios.aprovar`). O acesso ao módulo de auditoria exige perfil ADMIN/ADMINISTRADOR ou `auditoria.visualizar`.
+   - Corpo aceito: `perfil`, `setor_id`, `nome`, `email`, `senha` (opcional, mínimo de 8 caracteres) e `permissoes_adicionais`.
+   - O status final é `AGUARDANDO_ATIVACAO`. O sistema gera um token de uso único (SHA-256, validade `ACTIVATION_TOKEN_EXPIRES_HOURS`, padrão 24 h), envia por e-mail o link `#ativar-conta?token=...` e registra `APROVAR_CADASTRO` na auditoria.
+   - A conta só passa a `ATIVO` quando o próprio usuário define a senha em `POST /api/v1/auth/ativar-conta`.
+   - **Governança:** somente o ADMIN (Administrador Geral) aprova, edita (`PUT /api/v1/auditoria/solicitacoes/:id`) ou rejeita (`POST /api/v1/auditoria/solicitacoes/:id/rejeitar`) contas de perfil `ADMIN`. Essas rotas de escrita e o reenvio de ativação (`POST /api/v1/auditoria/usuarios/:id/reenviar-ativacao`) exigem `usuarios.aprovar`.
+   - Rejeitar grava `REJEITADO` com `deleted_at` e invalida os tokens de ativação. Pendência conhecida: a rejeição ainda não impede rejeitar uma conta já `ATIVO` (ver `AUDITORIA.md`, seção K).
 4. **Gestão de Usuários e Troca de Cargos pelo Administrador:**
    - No módulo **Auditoria & Governança**, a aba **Todos os Usuários & Histórico** permite:
-     * **Cadastro Direto:** O Admin pode cadastrar colaboradores com senha provisória e ativação imediata (`POST /api/v1/usuarios`).
-     * **Editar e Trocar de Cargo:** Modal completo para alterar nome, e-mail, perfil/cargo (`ADMIN`, `GESTOR`, `OPERADOR`, `ADMINISTRACAO`, `LIMPEZA`), setor de lotação, status e redefinição opcional de senha (`PUT /api/v1/usuarios/:id`).
+     * **Cadastro Direto:** O Admin pode cadastrar colaboradores com senha definida por ele (mínimo de 8 caracteres) ou enviar link de ativação por e-mail (`modo_senha: 'email'`, que deixa a conta em `AGUARDANDO_ATIVACAO`) (`POST /api/v1/usuarios`).
+     * **Editar e Trocar de Cargo:** Modal completo para alterar nome, e-mail, perfil/cargo (só o ADMIN atribui ou altera o perfil `ADMIN`), setor de lotação, status e redefinição opcional de senha (`PUT /api/v1/usuarios/:id`, permissão `usuarios.editar`).
      * **Alternar Status (Ativo / Inativo):** Ações rápidas na tabela para pausar ou reativar o acesso de colaboradores com confirmação via `window.UI.confirmModal` (`PATCH /api/v1/usuarios/:id/status`).
-     * **Excluir Usuário (Soft Delete):** Remoção lógica segura com confirmação via `window.UI.confirmModal` (`DELETE /api/v1/usuarios/:id`), preservando os registros e histórico de auditoria intactos.
+     * **Excluir Usuário (Soft Delete):** Remoção lógica segura com confirmação via `window.UI.confirmModal` (`DELETE /api/v1/usuarios/:id`), preservando os registros e histórico de auditoria intactos. A rota exige `usuarios.editar` (o código não usa `usuarios.excluir`; pendência registrada em `AUDITORIA.md`, seção K).
      * **Proteção de Autoexclusão:** O administrador logado fica impedido de alterar seu próprio status ou excluir sua própria conta.
 5. **Heartbeat em Tempo Real:**
    - O frontend dispara a cada 60s `POST /api/v1/auth/heartbeat`.
    - O banco atualiza `ultimo_heartbeat = NOW()`.
-   - O Admin monitora em tempo real na aba **Usuários Online** (considerados ativos nos últimos 5 minutos).
+   - O Admin monitora em tempo real na aba **Usuários Online** (considerados online quem enviou heartbeat nos últimos 5 minutos).
 6. **Notificações, Comunicados e Isolamento de Estado por Perfil:**
    - NUNCA utilize chaves globais estáticas no `localStorage` para leitura de notificações ou avisos (ex.: `hub_notificacoes_lidas_timestamp`).
    - Utilize sempre `window.Auth.getUserStorageKey(prefix)` para gerar chaves isoladas no padrão `${prefix}_${perfil}_${id}`.
@@ -328,7 +335,7 @@ Rastrear ações no sistema para conformidade, segurança e controle de acessos 
      * `ip`: Obtido com `getClientIp(req)`.
      * `user_agent`: Cabeçalho `req.headers['user-agent']`.
 2. **Visualização de Auditoria:**
-   - Apenas usuários com `isAdmin() === true` podem acessar a rota `/api/v1/auditoria` e o módulo correspondente.
+   - Apenas perfis ADMIN/ADMINISTRADOR ou usuários com `auditoria.visualizar` acessam `/api/v1/auditoria` e o módulo correspondente (middleware `requireAdminDirect`, aplicado a todo o router).
    - Os logs suportam paginação e filtro por tipo de ação, período e usuário.
 
 ---
@@ -372,6 +379,9 @@ Manipular envio de arquivos binários e fotos ao vivo via navegador com seguran�
      ```
 3. **Consumo no Frontend:**
    - Quando usar `FormData`, passe o objeto diretamente para `window.API.request(...)`. Não defina o header `Content-Type` manualmente (o browser preenche com o boundary correto).
+4. **Remoção de registros com arquivos (regra de preservação):**
+   - Excluir um registro que tem foto ou anexo é **soft delete**: `UPDATE tabela SET deleted_at = NOW() WHERE id = ? AND deleted_at IS NULL`. O arquivo físico em `uploads/` é mantido, e não há `fs.unlink` nesse fluxo.
+   - Fotos de ocorrência são servidas por `GET /api/v1/ocorrencias/:id/foto` (permissão `ocorrencias.visualizar`) com `Cache-Control: private`. Fotos de equipamento seguem o mesmo padrão em `GET /api/v1/equipamentos/:id/foto`.
 
 ---
 
@@ -431,7 +441,10 @@ Executar checagens de integridade antes e depois de alterações no código.
    - Retorno esperado: `{ status: "ok", database: "connected", timestamp: "..." }`
 2. **Tratamento de Timeout de Conexão com TiDB Cloud:**
    - Se o console emitir `[DATABASE ERROR] ETIMEDOUT`, lembre que o TiDB Cloud exige autorização do IP público na lista de acesso (Traffic Filter / IP Access List). A aplicação não deve cair em crash; ela inicia e responde degradada até o IP ser liberado.
-3. **Execução Local:**
+3. **Validação de Coesão (antes de concluir uma alteração):**
+   - `npm test`: verifica a sintaxe de todos os `.js` e a paridade RBAC entre as 4 camadas (`scripts/validar-coesao.js`). Não conecta ao banco nem sobe o servidor.
+   - `npm run test:rbac`: executa somente a paridade RBAC (`scripts/verificar-paridade-rbac.js`).
+4. **Execução Local:**
    - Inicie o servidor via terminal: `npm run dev` ou `node server.js`.
    - Teste a rota principal no navegador: `http://localhost:3001/`.
 
@@ -465,12 +478,14 @@ Operar e evoluir os fluxos de governança hierárquica (`ADMIN`, `ADMINISTRADOR`
    - O backend expõe o catálogo de permissões ativas em `GET /api/v1/usuarios/permissoes-disponiveis`.
    - Nos formulários e modais de criação/edição (`assets/js/modules/usuarios.js` e `assets/js/modules/auditoria.js`), as permissões adicionais são enviadas no array `permissoes_adicionais: ['documentos.visualizar', 'documentos.enviar']`.
    - Ao salvar, o backend insere os registros na tabela `usuario_permissoes` e invoca `clearUserPermCache(userId)` para invalidar a memória imediatamente.
+   - Remover uma permissão extra é soft delete (`deleted_at`); reconceder reativa a mesma linha (ver Skill 3 e `PROJECT_CONTEXT.md`, seção 5.2).
 2. **Validação de Governança Estrita:**
-   - Apenas usuários com `req.usuario.perfil === 'ADMIN'` podem cadastrar ou editar contas cujo perfil seja `ADMIN`.
-   - Tentativas por outros perfis retornam HTTP 403 com `Apenas Administradores Gerais podem gerenciar contas do perfil ADMIN`.
+   - Apenas o Administrador Geral (perfil `ADMIN`; o código também reconhece `ADMIN_GERAL`) pode cadastrar, editar, aprovar ou rejeitar contas cujo perfil seja `ADMIN`.
+   - Tentativas por outros perfis retornam HTTP 403 com a mensagem `Apenas o Administrador Geral pode gerenciar contas do perfil ADMIN.`
 3. **Fluxo de Ocorrências Técnicas e Escalonamento:**
-   - **Assumir Chamado:** Técnicos autorizados executam `PATCH /api/v1/ocorrencias/:id/assumir`. O backend grava `tecnico_id = req.usuario.id`, `status = 'EM_ANDAMENTO'` e gera log de auditoria.
-   - **Escalonar Chamado:** Quando um chamado requer nível superior (`N1 -> N2` ou `N2 -> N3`), executa-se `PATCH /api/v1/ocorrencias/:id/escalonar` enviando `{ nivel_atendimento: 'N2', parecer_tecnico: 'Diagnóstico...' }`. O parecer é obrigatório e fica registrado no histórico do chamado.
+   - **Assumir Chamado:** Técnicos autorizados (`ocorrencias.assumir` ou `ocorrencias.editar`) executam `PATCH /api/v1/ocorrencias/:id/assumir`. O backend grava `responsavel_id = req.usuario.id`, `status = 'em_andamento'` e gera log de auditoria.
+   - **Escalonar Chamado:** Quando um chamado requer nível superior (`N1 -> N2` ou `N2 -> N3`), executa-se `PATCH /api/v1/ocorrencias/:id/escalonar` enviando `{ nivel_atendimento: 'N2', parecer_tecnico: 'Diagnóstico...' }`. O parecer é recomendado e fica registrado no histórico do chamado; o backend ainda não o exige (pendência em `AUDITORIA.md`, seção K).
+   - **Status do chamado:** `aberto`, `em_andamento` ou `resolvido` (valores minúsculos, normalizados pelo backend). `PATCH /api/v1/ocorrencias/:id/status` aceita `parecer_tecnico`. Ao resolver um chamado vinculado a equipamento, o equipamento volta para `estado = 'bom'`.
    - **Vínculo com Equipamento:** Toda ocorrência pode referenciar `equipamento_id`, integrando o histórico de manutenções corretivas no módulo Patrimônio.
 4. **Geração do Manual Oficial em PDF:**
    - Para gerar ou atualizar o manual oficial impresso, execute no terminal:
@@ -483,41 +498,45 @@ Operar e evoluir os fluxos de governança hierárquica (`ADMIN`, `ADMINISTRADOR`
 ### Skill 11: Testes de Coesão, Fluxos entre Cargos e Login Rápido por Perfil
 
 #### Objetivo
-Padronizar a rotina de auditoria e validação de fluxos ponta a ponta (E2E) entre os 15 perfis do sistema HUB ES+, garantindo coesão entre permissões de backend, permissões de frontend, disponibilidade de endpoints auxiliares e integridade visual dos módulos para cada cargo, prevenindo regressões, erros 403 indevidos e botões inacessíveis.
+Padronizar a rotina de auditoria e validação de fluxos ponta a ponta (E2E) entre os 15 perfis do sistema HUB ES+, garantindo coesão entre as quatro camadas de permissões (backend, seed, frontend e Function D1), disponibilidade de endpoints auxiliares e integridade visual dos módulos para cada cargo, prevenindo regressões, erros 403 indevidos e botões inacessíveis.
 
 #### Estrutura das Contas de Teste por Cargo
-Todas as contas de teste possuem a senha padrão `Teste@123` e são auto-provisionadas dinamicamente no banco ou seed:
-- `ADMIN`: `admin.geral@hubes.gov.br` (Acesso irrestrito a governança e homologações)
-- `ADMINISTRADOR`: `admin@hubes.gov.br` (Gestão institucional ampla)
-- `ADMINISTRACAO`: `administracao@hubes.gov.br` (Rotinas administrativas)
-- `GESTOR`: `gestor@hubes.gov.br` (Supervisão operacional e aprovações)
-- `GESTOR_RH`: `gestor.rh@hubes.gov.br` (Liderança de Recursos Humanos)
-- `ANALISTA_RH`: `analista.rh@hubes.gov.br` (Operações avançadas de RH)
-- `RH`: `rh@hubes.gov.br` (Rotinas básicas de RH)
-- `GESTOR_INFRA`: `gestor.infra@hubes.gov.br` (Coordenação de infraestrutura e TI)
-- `TECNICO_N3`: `tecnico.n3@hubes.gov.br` (Suporte de infraestrutura N3)
-- `TECNICO_N2`: `tecnico.n2@hubes.gov.br` (Suporte de infraestrutura N2)
-- `TECNICO_N1`: `tecnico.n1@hubes.gov.br` (Suporte de infraestrutura N1)
-- `TECNICO`: `tecnico@hubes.gov.br` (Técnico de campo / TI)
-- `GESTOR_OPERADOR`: `gestor.operador@hubes.gov.br` (Coordenação operacional)
-- `OPERADOR`: `operador@hubes.gov.br` (Operador de base - sem acesso a compras)
-- `LIMPEZA`: `limpeza@hubes.gov.br` (Execução de check-lists e manutenções)
+As contas de teste usam o domínio `@secult.es.gov.br`, a senha padrão `Teste@2026!` e, para o ADMIN, a senha `Admin@Secult2026!`. São criadas pelo seed (`src/database/seed.js`, lista `USUARIOS_TESTE_POR_CARGO`) e auto-provisionadas no login quando não existem:
+- `ADMIN`: `admin@secult.es.gov.br` (Acesso irrestrito a governança e homologações)
+- `ADMINISTRADOR`: `administrador@secult.es.gov.br` (Gestão institucional ampla)
+- `ADMINISTRACAO`: `administracao@secult.es.gov.br` (Rotinas administrativas e pedidos)
+- `GESTOR`: `gestor@secult.es.gov.br` (Supervisão operacional e aprovações)
+- `GESTOR_RH`: `gestor.rh@secult.es.gov.br` (Liderança de Recursos Humanos)
+- `ANALISTA_RH`: `analista.rh@secult.es.gov.br` (Operações avançadas de RH)
+- `RH`: `rh@secult.es.gov.br` (Rotinas básicas de RH)
+- `GESTOR_INFRA`: `gestor.infra@secult.es.gov.br` (Coordenação de infraestrutura e TI)
+- `TECNICO_N3`: `tecnico.n3@secult.es.gov.br` (Suporte de infraestrutura N3)
+- `TECNICO_N2`: `tecnico.n2@secult.es.gov.br` (Suporte de infraestrutura N2)
+- `TECNICO_N1`: `tecnico.n1@secult.es.gov.br` (Suporte de infraestrutura N1)
+- `TECNICO`: `tecnico@secult.es.gov.br` (Técnico de campo / TI)
+- `GESTOR_OPERADOR`: `gestor.operador@secult.es.gov.br` (Coordenação operacional)
+- `OPERADOR`: `operador@secult.es.gov.br` (Operador de base - sem acesso a compras)
+- `LIMPEZA`: `limpeza@secult.es.gov.br` (Execução de check-lists e manutenções)
 
 #### Procedimento Passo a Passo
 1. **Utilização do Seletor de Login Rápido (Interface):**
-   - Na tela de login (`#login`), utilize o componente seletor no card lateral de testes.
-   - Selecione o cargo desejado no dropdown e clique em **"Testar Cargo"**.
-   - O sistema preenche as credenciais automaticamente e autentica o perfil com isolamento de sessão (`sessionStorage`).
+   - Na tela de login, utilize o seletor **"Login Rápido por Cargo"** (`#seletor-cargos-teste`).
+   - Escolha o cargo: o formulário preenche e-mail e senha automaticamente.
+   - Clique em **"Entrar no Sistema"**. A sessão é gravada com isolamento por aba (`sessionStorage`).
 2. **Auto-Provisionamento e Tolerância a Falhas:**
-   - Em caso de base de dados recém-iniciada ou resets de banco, o endpoint `POST /api/v1/auth/login` e a rotina `initSchemaExtensions` em `src/config/database.js` recriam automaticamente a conta de teste requisitada caso ela ainda não exista, evitando erros de teste offline.
-3. **Validação da Tríplice Camada de Permissões (RBAC):**
-   - Sempre que uma nova permissão ou cargo for introduzido, valide a sincronização simultânea nos 3 pontos de controle:
+   - Em caso de base de dados recém-iniciada ou resets de banco, o endpoint `POST /api/v1/auth/login` recria a conta de teste solicitada caso ela ainda não exista, e o boot do servidor (`src/config/database.js`, que chama o seed) recria as contas de teste. Atenção: o seed também redefine a senha dessas contas a cada boot (ver `AUDITORIA.md`, seção K).
+3. **Validação da Quádrupla Camada de Permissões (RBAC):**
+   - Sempre que uma nova permissão ou cargo for introduzido, valide a sincronização simultânea nos 4 pontos de controle:
      1. `src/middleware/permissions.js` (`ALL_SYSTEM_PERMISSIONS` e `FIXED_PROFILE_PERMISSIONS`)
      2. `src/database/seed.js` (`PERMISSOES` e `PERFIL_PERMISSOES`)
      3. `assets/js/auth.js` (`FALLBACK_ALL_PERMISSIONS` e `FALLBACK_PROFILE_PERMISSIONS`)
+     4. `functions/api/[[catchall]].js` (`ALL_SYSTEM_PERMISSIONS` e `FIXED_PROFILE_PERMISSIONS`, cópia do backend para a API D1)
+   - Execute `npm test` (ou `npm run test:rbac`): o script extrai as matrizes das 4 camadas e aponta divergências por cargo. Para os 15 cargos, a matriz fixa (`FIXED_PROFILE_PERMISSIONS`) prevalece sobre `perfil_permissoes`. O catálogo tem 67 permissões.
 4. **Regras de Coesão de Fluxo Obrigatórias:**
    - **Endpoints Auxiliares de Consulta:** Rotas que alimentam `<select>` em formulários (ex: `GET /api/v1/usuarios` e `GET /api/v1/setores`) devem permitir leitura básica (`id, nome`) a qualquer usuário autenticado (`authMiddleware`) para que formulários operacionais não quebrem com HTTP 403.
    - **Ciclo de Vida de Equipamentos em Ocorrências:** Quando uma ocorrência técnica vinculada a um patrimônio for resolvida (`status === 'resolvido'`), o backend deve restaurar o estado operacional do equipamento para `'bom'` automaticamente.
    - **Restrição Estrita de Compras para OPERADOR:** O perfil `OPERADOR` não deve ter permissões `compras.*` concedidas em nenhuma camada e botões de requisição/cotação devem permanecer ocultos.
 5. **Execução de Script de Validação Sintática e Coesão:**
-   - O repositório conta com rotinas de teste sintático e validação cruzada para garantir que nenhum arquivo JavaScript possua erros de sintaxe ou chamadas de API quebradas.
+   - `npm test` (`scripts/validar-coesao.js`) executa `node --check` em todos os arquivos `.js`, inclusive a Function ESM, e a paridade RBAC.
+   - `npm run test:rbac` (`scripts/verificar-paridade-rbac.js`) executa apenas a paridade RBAC.
+   - Os testes em `tests/` não fazem parte do `npm test`. Dois fazem requisições HTTP ao deploy de produção: `teste_concorrencia_8_usuarios.js` (URL na variável `TEST_BASE_URL`, com padrão no deploy) e `teste_vulnerabilidades_api.js` (URL fixa). `teste_bateria_visual_lgpd.js` lê arquivos locais. Para homologação, aponte `TEST_BASE_URL` para um ambiente de teste.

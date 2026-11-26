@@ -65,6 +65,27 @@ CREATE TABLE IF NOT EXISTS usuarios (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================
+-- TABELA: usuario_permissoes
+-- Permissões granulares adicionais/revogadas por colaborador.
+-- Soft delete: remoções gravam deleted_at = NOW(); reconcessões
+-- reativam a linha (deleted_at = NULL) via ON DUPLICATE KEY UPDATE.
+-- Migração incremental: src/database/migrate-soft-delete-usuario-permissoes.js
+-- ============================================================
+CREATE TABLE IF NOT EXISTS usuario_permissoes (
+  id           BIGINT AUTO_INCREMENT PRIMARY KEY,
+  usuario_id   BIGINT NOT NULL,
+  permissao_id BIGINT NOT NULL,
+  concedida    TINYINT(1) NOT NULL DEFAULT 1,
+  deleted_at   DATETIME NULL,
+  created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_usr_perm_user (usuario_id),
+  INDEX idx_usr_perm_perm (permissao_id),
+  FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE,
+  FOREIGN KEY (permissao_id) REFERENCES permissoes(id) ON DELETE CASCADE,
+  UNIQUE KEY uk_usuario_permissao (usuario_id, permissao_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================
 -- TABELA: limpeza
 -- ============================================================
 CREATE TABLE IF NOT EXISTS limpeza (

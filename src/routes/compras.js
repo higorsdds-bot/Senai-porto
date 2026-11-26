@@ -277,7 +277,7 @@ router.patch('/:id/status', requirePermission('compras.aprovar'), async (req, re
   try {
     const pool = getPool();
     // Buscar status atual para auditoria
-    const [current] = await pool.query(`SELECT status, produto FROM compras WHERE id = ? LIMIT 1`, [req.params.id]);
+    const [current] = await pool.query(`SELECT status, produto FROM compras WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [req.params.id]);
     await pool.query(`UPDATE compras SET status = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`, [status, req.params.id]);
     await registrarAuditoria({
       usuario_id: req.usuario.id, acao: 'ALTERAR_STATUS_COMPRA', entidade: 'compras', entidade_id: parseInt(req.params.id),

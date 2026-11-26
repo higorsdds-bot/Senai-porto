@@ -29,6 +29,8 @@ O usuário e a equipe definiram regras inegociáveis de preservação arquitetur
 - ❌ **NÃO dependa exclusivamente de `localStorage` para tokens e sessões**. Utilize `sessionStorage` com fallback para `localStorage` para garantir que abas simultâneas mantenham suas contas isoladas sem que um F5 sobrescreva a sessão ativa com outro login.
 - ❌ **NÃO deixe ações em modais ou formulários sem `try/catch` defensivo**. Falhas secundárias ou lentidão de rede nunca devem travar a interface, congelar spinners ou deixar botões desabilitados indefinidamente.
 
+> Nota: esta seção é a Regra de Ouro. Revisões documentais do `AGENTS.md` não devem alterá-la; mudanças de arquitetura exigem decisão da equipe.
+
 ---
 
 ## 3. Checklist Rápido de Pré-Execução
@@ -39,7 +41,7 @@ Sempre que implementar uma nova funcionalidade ou corrigir um bug, certifique-se
 - [ ] A rota no backend possui `authMiddleware` e `requirePermission(...)`.
 - [ ] As respostas da API seguem o envelope `{ success: true, data }` ou `{ success: false, message }`.
 - [ ] As novas colunas ou tabelas foram criadas com script incremental em `src/database/` e documentadas em `src/database/schema.sql`.
-- [ ] Novas permissões foram adicionadas no `src/database/seed.js` e vinculadas aos perfis correspondentes.
+- [ ] Novas permissões foram adicionadas no `src/database/seed.js` (`PERMISSOES`) e vinculadas aos perfis correspondentes, e também nas demais camadas RBAC (ver item de paridade abaixo).
 - [ ] As notificações e avisos verificam as permissões do perfil ativo e mantêm isolamento de leitura por perfil.
 - [ ] O modo visitante opera sem cadastro de contas (`!estaLogado()`), com acesso estritamente restrito a comunicados e agenda, com bloqueio rígido no roteador e ocultação na sidebar.
 - [ ] Rotas públicas abertas a visitantes ficam em `/api/v1/publico/` e o modo visitante preserva navegação em comunicados e agenda sem forçar a tela de login.
@@ -47,7 +49,7 @@ Sempre que implementar uma nova funcionalidade ou corrigir um bug, certifique-se
 - [ ] O isolamento de sessão por aba (`sessionStorage` > `localStorage`) é respeitado para garantir a integridade de testes simultâneos multi-conta no F5.
 - [ ] Ações que alterem o status, perfil ou permissões de usuários invocam `clearUserAuthCache(userId)` para atualizar imediatamente as permissões em memória.
 - [ ] O perfil OPERADOR não possui permissões nem botões de compras expostos no Dashboard ou módulos operacionais.
-- [ ] Os 15 cargos possuem paridade exata de permissões entre `FIXED_PROFILE_PERMISSIONS` (backend), `PERFIL_PERMISSOES` (seed) e `FALLBACK_PROFILE_PERMISSIONS` (frontend).
+- [ ] Os 15 cargos possuem paridade exata de permissões entre as quatro camadas RBAC: `FIXED_PROFILE_PERMISSIONS` em `src/middleware/permissions.js` (backend), `PERFIL_PERMISSOES` em `src/database/seed.js`, `FALLBACK_PROFILE_PERMISSIONS` em `assets/js/auth.js` (frontend) e a cópia em `functions/api/[[catchall]].js` (Cloudflare D1). Valide com `npm test` (sintaxe + paridade) ou `npm run test:rbac`.
 - [ ] As contas de teste dos 15 cargos (`USUARIOS_TESTE_POR_CARGO`) e o seletor de "Login Rápido por Cargo" em `assets/js/auth.js` estão funcionais e sincronizados.
 - [ ] Listagens auxiliares básicas (`GET /api/v1/usuarios` e `GET /api/v1/setores`) permanecem acessíveis a qualquer usuário logado para popular dropdowns sem erro 403.
 - [ ] A resolução de ocorrência (`status = 'resolvido'`) restaura automaticamente o equipamento vinculado para `estado = 'bom'`.

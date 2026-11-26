@@ -742,7 +742,7 @@ window.UsuariosModule = {
               placeholder="Mínimo de 8 caracteres"
               class="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white font-mono"
             />
-            <p class="text-[10px] text-slate-500" id="novo-user-senha-help">A senha de acesso é obrigatória caso escolha definir agora (mínimo de 8 caracteres).</p>
+            <p class="text-[10px] text-slate-500" id="novo-user-senha-help">A senha de acesso é obrigatória caso escolha definir agora (mínimo de 8 caracteres). Por segurança ela não vai por e-mail: o colaborador receberá um link para definir a própria senha.</p>
             <div id="novo-user-senha-error" class="hidden mt-1.5 p-2.5 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-700 font-semibold flex items-center gap-2">
               <i data-lucide="alert-triangle" class="w-4 h-4 text-rose-600 shrink-0"></i>
               <span id="novo-user-senha-error-msg"></span>
@@ -840,15 +840,16 @@ window.UsuariosModule = {
 
           const res = await window.API.createUsuario(payload);
 
-          const msgSucesso = isPorEmail
-            ? `Colaborador "${nome}" cadastrado com sucesso! Um link seguro de ativação foi enviado para o e-mail ${email}.`
-            : `O colaborador "${nome}" foi cadastrado com sucesso com a senha informada!`;
+          const emailOk = res?.emailEnviado !== false;
+          const msgSucesso = emailOk
+            ? `Colaborador "${nome}" cadastrado! Um e-mail com link seguro para definir a senha pessoal foi enviado para ${email}.`
+            : `Colaborador "${nome}" cadastrado, mas o e-mail para ${email} não pôde ser enviado. Peça que use "Esqueci minha senha" na tela de login.`;
 
           window.UI.toast({
-            title: 'Usuário Criado',
+            title: emailOk ? 'Usuário Criado' : 'Usuário Criado (e-mail não enviado)',
             message: msgSucesso,
-            type: 'success',
-            duration: 5000
+            type: emailOk ? 'success' : 'warning',
+            duration: 8000
           });
 
           if (container) await this.render(container);

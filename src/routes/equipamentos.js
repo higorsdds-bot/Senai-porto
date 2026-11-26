@@ -94,6 +94,26 @@ router.get('/', requirePermission('equipamentos.visualizar'), async (req, res) =
   }
 });
 
+// GET /api/v1/equipamentos/:id/foto
+// A listagem reescreve imagens base64 para esta URL; sem esta rota o Express respondia 404.
+router.get('/:id/foto', requirePermission('equipamentos.visualizar'), async (req, res) => {
+  try {
+    const pool = getPool();
+    const [rows] = await pool.query('SELECT imagem_url FROM equipamentos WHERE id = ? AND deleted_at IS NULL LIMIT 1', [req.params.id]);
+    if (!rows.length || !rows[0].imagem_url) return res.status(404).send('Imagem não encontrada.');
+    const imagem = rows[0].imagem_url;
+    if (imagem.startsWith('http://') || imagem.startsWith('https://')) return res.redirect(imagem);
+    if (imagem.startsWith('/uploads/')) return res.redirect(imagem);
+    const match = imagem.match(/^data:([^;]+);base64,(.+)$/);
+    if (!match) return res.status(400).send('Formato inválido.');
+    res.setHeader('Content-Type', match[1]);
+    res.setHeader('Cache-Control', 'private, max-age=86400, stale-while-revalidate=604800');
+    return res.send(Buffer.from(match[2], 'base64'));
+  } catch (err) {
+    return res.status(500).send('Erro ao carregar imagem.');
+  }
+});
+
 // GET /api/v1/equipamentos/:id
 router.get('/:id', requirePermission('equipamentos.visualizar'), async (req, res) => {
   try {
@@ -158,7 +178,7 @@ router.put('/:id', requirePermission('equipamentos.editar'), upload.single('imag
   try {
     const pool = getPool();
     // Buscar imagem atual para deletar se substituída ou removida
-    const [current] = await pool.query(`SELECT imagem_url FROM equipamentos WHERE id = ? LIMIT 1`, [req.params.id]);
+    const [current] = await pool.query(`SELECT imagem_url FROM equipamentos WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [req.params.id]);
     const imagemAtual = current[0]?.imagem_url || null;
 
     let novaImagem = imagemAtual;

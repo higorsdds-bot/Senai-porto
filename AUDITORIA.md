@@ -334,3 +334,35 @@ if (req.user?.perfil === 'ADMIN') {
   - ✅ **Roteamento Inteligente:** Perfis restritos são direcionados automaticamente para suas respectivas páginas iniciais sem falsos alarmes de acesso restrito.
   - ✅ **Conformidade UI:** Todos os `alert()` e `confirm()` nativos foram eliminados em favor de modais e toasts padronizados.
 
+---
+
+## K. Rodada de Correções (26/11/2026)
+
+Esta seção registra a revisão documental e de código de 26/11/2026. As seções anteriores, datadas de 25/10/2026, foram mantidas como histórico.
+
+### K.1 Correções aplicadas
+1. **Contas de teste:** a fonte de verdade é `src/database/seed.js` (domínio `@secult.es.gov.br`, senha padrão e senha do ADMIN). Os documentos que citavam `@hubes.gov.br` e `Teste@123` foram corrigidos.
+2. **RBAC em quatro camadas:** `src/middleware/permissions.js`, `src/database/seed.js`, `assets/js/auth.js` e `functions/api/[[catchall]].js`. O catálogo tem 67 permissões. Divergências da Function D1 foram corrigidas. Novos scripts: `npm test` (sintaxe + paridade RBAC) e `npm run test:rbac`.
+3. **Aprovação de cadastro:** documentado o endpoint real `POST /api/v1/auditoria/solicitacoes/:id/aprovar`, cujo status final é `AGUARDANDO_ATIVACAO`, com token de ativação. As rotas de escrita de solicitações e o reenvio de ativação exigem `usuarios.aprovar`. Só o ADMIN aprova, edita ou rejeita contas ADMIN.
+4. **Ocorrências:** "assumir" grava `responsavel_id` (não `tecnico_id`). Os status são minúsculos (`aberto`, `em_andamento`, `resolvido`). `PATCH /:id/status` aceita `parecer_tecnico`. Ao resolver, o equipamento volta para `bom` (Express e Function D1). Excluir ocorrência preserva foto e anexo em disco.
+5. **Soft delete de `usuario_permissoes`:** nova migração `src/database/migrate-soft-delete-usuario-permissoes.js`, último passo do `npm run migrate`. A tabela passou a ter `deleted_at` e consta em `schema.sql`. Revogar é soft delete; reconceder reativa a linha.
+6. **Endpoints de foto:** novo `GET /api/v1/equipamentos/:id/foto` (`equipamentos.visualizar`). `GET /api/v1/ocorrencias/:id/foto` exige `ocorrencias.visualizar`. As respostas trazem `Cache-Control: private`. Na Function D1, `/foto` e `/nota-fiscal` exigem JWT (Bearer ou `?token=`).
+7. **Código:** duplicatas de rotas removidas em `src/routes/usuarios.js`. Filtros `deleted_at IS NULL` revisados. Fotos sem autenticação na Function corrigidas.
+8. **Documentação:** arquivos reais conferidos (`lgpd.js`, `acessibilidade.js`, `chatbot.js`, módulos de advertências e usuários, `email.js`, Function, `scripts/`, `tests/`, `dist/`, migrações). Referências ao `mock.js`, que não existe, foram removidas. Patrimônio foi registrado como exclusivo da Function D1. O heartbeat foi padronizado em 60 s. `DELETE /usuarios/:id` foi documentado com `usuarios.editar`.
+9. **Níveis hierárquicos:** o código não tem campo de nível. Adotou-se um único esquema, documentado em `PROJECT_CONTEXT.md` (5.1) e no MANUAL (seção 2): Nível 1 = direção (ADMIN); Nível 2 = administração executiva (ADMINISTRADOR); Nível 3 = gestores setoriais; Nível 4 = equipe técnica, RH e administrativa; Nível 5 = linha de frente e apoio.
+10. **Estados de equipamento:** o backend usa `bom`, `manutencao` e `descartado`. Os documentos usavam `EM_MANUTENCAO`, `OPERACIONAL` e outros rótulos.
+
+### K.2 Pendências abertas
+- **Credenciais do TiDB no código:** `src/config/database.js` traz usuário e senha de conexão como valores de fallback. Recomenda-se rotacionar a senha no TiDB Cloud imediatamente e remover o fallback, exigindo as variáveis de ambiente. Os valores não são citados aqui.
+- **Segredo JWT padrão na Function:** `functions/api/[[catchall]].js` usa um `DEFAULT_JWT_SECRET` fixo quando `JWT_SECRET` não está definido. Recomenda-se rotacionar o segredo, remover o padrão e exigir a variável no ambiente Cloudflare. O valor não é citado aqui.
+- **Seed redefine senhas a cada boot:** `src/database/seed.js` executa `ON DUPLICATE KEY UPDATE` com `senha`, e o boot chama o seed a partir de `src/config/database.js`. Isso redefine a senha das contas de teste, incluindo a conta ADMIN padrão, a cada inicialização. Em produção, o seed deve ser desabilitado ou restrito a homologação.
+- **`DELETE /api/v1/usuarios/:id` com permissão ampla:** a rota exige `usuarios.editar`, então quem pode editar também pode excluir. Recomenda-se criar `usuarios.excluir` e atribuí-la só a ADMIN e ADMINISTRADOR. A Function D1 usa a mesma regra.
+- **Function D1 sem checagem fina:** `functions/api/[[catchall]].js` usa `hasPerm` em cerca de 15 pontos. Boa parte das rotas depende só de autenticação ou de filtro por perfil. Revisar rota a rota contra a matriz RBAC.
+- **Rejeição de conta ativa:** `POST /api/v1/auditoria/solicitacoes/:id/rejeitar` não verifica o status atual e aceita rejeitar conta `ATIVO`. A rota deve aceitar apenas `PENDENTE` ou `AGUARDANDO_ATIVACAO`.
+- **Parecer obrigatório no escalonamento:** `PATCH /api/v1/ocorrencias/:id/escalonar` aceita parecer vazio, embora o procedimento o trate como obrigatório. É preciso decidir a regra e aplicá-la (por exemplo, HTTP 422 quando vazio).
+- **Patrimônio só na Function D1:** notas fiscais, movimentações, histórico e baixa de equipamentos não existem em `src/routes/equipamentos.js`. Quem roda o backend Express com MySQL/TiDB não tem essas funções.
+- **Testes fora da automação:** `tests/teste_*.js` não entram no `npm test`. Dois deles fazem requisições ao deploy de produção: `teste_concorrencia_8_usuarios.js` (pela variável `TEST_BASE_URL`, cujo padrão é o deploy) e `teste_vulnerabilidades_api.js` (URL fixa). Recomenda-se apontar para homologação antes de rodá-los.
+- **`dist/` desatualizado:** deve ser regenerado com `npm run build:pages` antes de cada deploy. Não editar à mão.
+- **Item F.3 desatualizado:** a chave `auth_token` em `localStorage` citada acima não existe mais no frontend. A sessão usa `sessionStorage`, com fallback para `localStorage` (ver `PROJECT_CONTEXT.md`, 4.2, item 7).
+- **Matrizes das seções B e C:** refletem o diagnóstico de 25/10/2026 e não foram revalidadas item a item nesta rodada.
+

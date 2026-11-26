@@ -151,6 +151,7 @@ const ALL_SYSTEM_PERMISSIONS = [
   'ocorrencias.assumir',
   'ocorrencias.atender',
   'ocorrencias.escalonar',
+  'ocorrencias.fechar',
   'ocorrencias.excluir',
   'eventos.visualizar',
   'eventos.criar',
@@ -168,7 +169,9 @@ const ALL_SYSTEM_PERMISSIONS = [
   'usuarios.visualizar',
   'usuarios.criar',
   'usuarios.pre_cadastrar',
+  'usuarios.aprovar',
   'usuarios.editar',
+  'usuarios.alterar_status',
   'usuarios.bloquear',
   'usuarios.excluir',
   'setores.visualizar',
@@ -176,10 +179,12 @@ const ALL_SYSTEM_PERMISSIONS = [
   'setores.editar',
   'setores.excluir',
   'auditoria.visualizar',
+  'auditoria.exportar',
   'advertencias.visualizar',
   'advertencias.solicitar',
   'advertencias.aplicar',
   'advertencias.homologar',
+  'advertencias.revogar',
   'rh.visualizar',
   'rh.gerenciar'
 ];
@@ -198,6 +203,7 @@ const FIXED_PROFILE_PERMISSIONS = {
     'compras.criar',
     'compras.editar',
     'compras.aprovar',
+    'compras.receber',
     'insumos.visualizar',
     'insumos.criar',
     'insumos.editar',
@@ -209,11 +215,17 @@ const FIXED_PROFILE_PERMISSIONS = {
     'eventos.excluir',
     'documentos.visualizar',
     'documentos.enviar',
+    'documentos.criar',
+    'documentos.editar',
     'documentos.baixar',
     'documentos.arquivar',
     'ocorrencias.visualizar',
     'ocorrencias.criar',
     'ocorrencias.editar',
+    'ocorrencias.assumir',
+    'ocorrencias.atender',
+    'ocorrencias.escalonar',
+    'ocorrencias.fechar',
     'comunicados.visualizar',
     'comunicados.criar',
     'equipamentos.visualizar',
@@ -221,6 +233,7 @@ const FIXED_PROFILE_PERMISSIONS = {
     'equipamentos.editar',
     'setores.visualizar',
     'usuarios.visualizar',
+    'usuarios.pre_cadastrar',
     'advertencias.visualizar',
     'advertencias.solicitar'
   ],
@@ -234,18 +247,25 @@ const FIXED_PROFILE_PERMISSIONS = {
     'eventos.editar',
     'documentos.visualizar',
     'documentos.enviar',
+    'documentos.criar',
+    'documentos.editar',
     'documentos.baixar',
     'documentos.arquivar',
     'usuarios.visualizar',
     'usuarios.criar',
     'usuarios.pre_cadastrar',
+    'usuarios.aprovar',
     'usuarios.editar',
+    'usuarios.alterar_status',
     'usuarios.bloquear',
     'setores.visualizar',
     'setores.criar',
     'setores.editar',
     'advertencias.visualizar',
     'advertencias.solicitar',
+    'advertencias.aplicar',
+    'advertencias.homologar',
+    'advertencias.revogar',
     'ocorrencias.visualizar',
     'ocorrencias.criar',
     'rh.visualizar',
@@ -253,7 +273,9 @@ const FIXED_PROFILE_PERMISSIONS = {
   ],
   ANALISTA_RH: [
     'dashboard.visualizar',
+    'indicadores.visualizar',
     'comunicados.visualizar',
+    'comunicados.criar',
     'eventos.visualizar',
     'usuarios.visualizar',
     'usuarios.pre_cadastrar',
@@ -261,9 +283,11 @@ const FIXED_PROFILE_PERMISSIONS = {
     'setores.visualizar',
     'documentos.visualizar',
     'documentos.enviar',
+    'documentos.criar',
     'documentos.baixar',
     'advertencias.visualizar',
     'advertencias.solicitar',
+    'advertencias.aplicar',
     'ocorrencias.visualizar',
     'ocorrencias.criar',
     'rh.visualizar'
@@ -288,6 +312,8 @@ const FIXED_PROFILE_PERMISSIONS = {
     'dashboard.visualizar',
     'indicadores.visualizar',
     'eventos.visualizar',
+    'eventos.criar',
+    'eventos.editar',
     'ocorrencias.visualizar',
     'ocorrencias.criar',
     'ocorrencias.editar',
@@ -295,6 +321,7 @@ const FIXED_PROFILE_PERMISSIONS = {
     'ocorrencias.assumir',
     'ocorrencias.atender',
     'ocorrencias.escalonar',
+    'ocorrencias.fechar',
     'equipamentos.visualizar',
     'equipamentos.criar',
     'equipamentos.editar',
@@ -303,14 +330,23 @@ const FIXED_PROFILE_PERMISSIONS = {
     'insumos.criar',
     'insumos.editar',
     'insumos.movimentar',
+    'insumos.baixar',
     'compras.visualizar',
+    'compras.visualizar_pedidos',
     'compras.criar',
     'compras.editar',
+    'compras.aprovar',
+    'compras.receber',
+    'limpeza.visualizar',
+    'limpeza.criar',
+    'limpeza.editar',
     'comunicados.visualizar',
     'comunicados.criar',
     'documentos.visualizar',
     'documentos.enviar',
     'documentos.baixar',
+    'advertencias.visualizar',
+    'advertencias.solicitar',
     'usuarios.visualizar',
     'setores.visualizar'
   ],
@@ -323,10 +359,13 @@ const FIXED_PROFILE_PERMISSIONS = {
     'ocorrencias.assumir',
     'ocorrencias.atender',
     'ocorrencias.escalonar',
+    'ocorrencias.fechar',
     'equipamentos.visualizar',
+    'insumos.visualizar',
     'documentos.visualizar',
     'documentos.baixar',
-    'comunicados.visualizar'
+    'comunicados.visualizar',
+    'setores.visualizar'
   ],
   TECNICO: [
     'dashboard.visualizar',
@@ -337,10 +376,13 @@ const FIXED_PROFILE_PERMISSIONS = {
     'ocorrencias.assumir',
     'ocorrencias.atender',
     'ocorrencias.escalonar',
+    'ocorrencias.fechar',
     'equipamentos.visualizar',
+    'insumos.visualizar',
     'documentos.visualizar',
     'documentos.baixar',
-    'comunicados.visualizar'
+    'comunicados.visualizar',
+    'setores.visualizar'
   ],
   TECNICO_N2: [
     'dashboard.visualizar',
@@ -351,13 +393,16 @@ const FIXED_PROFILE_PERMISSIONS = {
     'ocorrencias.assumir',
     'ocorrencias.atender',
     'ocorrencias.escalonar',
+    'ocorrencias.fechar',
     'equipamentos.visualizar',
     'equipamentos.editar',
     'insumos.visualizar',
     'insumos.movimentar',
+    'insumos.baixar',
     'documentos.visualizar',
     'documentos.baixar',
-    'comunicados.visualizar'
+    'comunicados.visualizar',
+    'setores.visualizar'
   ],
   TECNICO_N3: [
     'dashboard.visualizar',
@@ -366,19 +411,21 @@ const FIXED_PROFILE_PERMISSIONS = {
     'ocorrencias.visualizar',
     'ocorrencias.criar',
     'ocorrencias.editar',
-    'ocorrencias.excluir',
     'ocorrencias.assumir',
     'ocorrencias.atender',
     'ocorrencias.escalonar',
+    'ocorrencias.fechar',
     'equipamentos.visualizar',
     'equipamentos.criar',
     'equipamentos.editar',
     'insumos.visualizar',
     'insumos.movimentar',
+    'insumos.baixar',
     'documentos.visualizar',
     'documentos.enviar',
     'documentos.baixar',
-    'comunicados.visualizar'
+    'comunicados.visualizar',
+    'setores.visualizar'
   ],
   GESTOR_OPERADOR: [
     'dashboard.visualizar',
@@ -404,11 +451,17 @@ const FIXED_PROFILE_PERMISSIONS = {
     'ocorrencias.visualizar',
     'ocorrencias.criar',
     'ocorrencias.editar',
+    'ocorrencias.assumir',
+    'ocorrencias.atender',
+    'ocorrencias.escalonar',
+    'ocorrencias.fechar',
     'limpeza.visualizar',
     'limpeza.criar',
     'limpeza.editar',
     'comunicados.visualizar',
     'comunicados.criar',
+    'advertencias.visualizar',
+    'advertencias.solicitar',
     'usuarios.visualizar',
     'setores.visualizar'
   ],
@@ -425,6 +478,7 @@ const FIXED_PROFILE_PERMISSIONS = {
     'eventos.criar',
     'insumos.visualizar',
     'insumos.movimentar',
+    'insumos.baixar',
     'comunicados.visualizar'
   ],
   ADMINISTRACAO: [
@@ -447,8 +501,7 @@ const FIXED_PROFILE_PERMISSIONS = {
     'limpeza.editar',
     'compras.visualizar_proprias',
     'compras.criar'
-  ],
-  VISITANTE: ['comunicados.visualizar', 'eventos.visualizar']
+  ]
 };
 
 function expandImpliedPermissions(permSet) {
@@ -749,26 +802,30 @@ async function obterPermissoesEModulos(db, usuario) {
       for (const r of todas) permSet.add(r.chave);
     } catch (_) { }
   } else {
-    if (FIXED_PROFILE_PERMISSIONS[perfilNorm]) {
+    // Mesma semântica do Express (src/middleware/permissions.js): para os cargos oficiais
+    // a matriz fixa é a fonte de verdade; perfil_permissoes só é consultada para perfis
+    // fora da matriz. Evita que linhas antigas no D1 (ex.: compras.* do OPERADOR) vazem.
+    if (Object.prototype.hasOwnProperty.call(FIXED_PROFILE_PERMISSIONS, perfilNorm)) {
       for (const p of FIXED_PROFILE_PERMISSIONS[perfilNorm]) permSet.add(p);
+    } else {
+      try {
+        const permsProfile = await d1All(
+          db,
+          `SELECT p.chave FROM perfil_permissoes pp
+           JOIN permissoes p ON p.id = pp.permissao_id
+           WHERE UPPER(pp.perfil) = ?`,
+          [perfilNorm]
+        );
+        for (const r of permsProfile) permSet.add(r.chave);
+      } catch (_) { }
     }
-    try {
-      const permsProfile = await d1All(
-        db,
-        `SELECT p.chave FROM perfil_permissoes pp
-         JOIN permissoes p ON p.id = pp.permissao_id
-         WHERE UPPER(pp.perfil) = ?`,
-        [perfilNorm]
-      );
-      for (const r of permsProfile) permSet.add(r.chave);
-    } catch (_) { }
 
     try {
       const permsUser = await d1All(
         db,
         `SELECT p.chave, up.concedida FROM usuario_permissoes up
          JOIN permissoes p ON p.id = up.permissao_id
-         WHERE up.usuario_id = ?`,
+         WHERE up.usuario_id = ? AND up.deleted_at IS NULL`,
         [usuario.id]
       );
       for (const r of permsUser) {
@@ -792,18 +849,38 @@ async function obterPermissoesEModulos(db, usuario) {
 
 async function syncPermissoesExtrasUsuarioD1(db, usuarioId, permissoesAdicionais) {
   try {
-    await d1Run(db, `DELETE FROM usuario_permissoes WHERE usuario_id = ?`, [usuarioId]);
-    if (!Array.isArray(permissoesAdicionais) || permissoesAdicionais.length === 0) return;
+    // Garante a coluna deleted_at em bases D1 criadas antes do soft delete
+    try { await d1Run(db, 'ALTER TABLE usuario_permissoes ADD COLUMN deleted_at DATETIME'); } catch (_) { }
 
-    for (const rawChave of permissoesAdicionais) {
-      const chave = String(rawChave || '').trim();
-      if (!chave) continue;
+    // Soft delete (padrão do projeto): revoga só o que saiu da lista, sem DELETE físico
+    const chaves = Array.isArray(permissoesAdicionais)
+      ? [...new Set(permissoesAdicionais.map(c => String(c || '').trim()).filter(Boolean))]
+      : [];
+    if (chaves.length === 0) {
+      await d1Run(
+        db,
+        `UPDATE usuario_permissoes SET deleted_at = datetime('now') WHERE usuario_id = ? AND deleted_at IS NULL`,
+        [usuarioId]
+      );
+      return;
+    }
+    const placeholders = chaves.map(() => '?').join(',');
+    await d1Run(
+      db,
+      `UPDATE usuario_permissoes SET deleted_at = datetime('now')
+       WHERE usuario_id = ? AND deleted_at IS NULL
+         AND permissao_id NOT IN (SELECT id FROM permissoes WHERE chave IN (${placeholders}))`,
+      [usuarioId, ...chaves]
+    );
+
+    for (const chave of chaves) {
       await d1Run(db, `INSERT OR IGNORE INTO permissoes (chave, nome) VALUES (?, ?)`, [chave, chave]);
       const perm = await d1First(db, `SELECT id FROM permissoes WHERE chave = ? LIMIT 1`, [chave]);
       if (perm && perm.id) {
         await d1Run(
           db,
-          `INSERT OR REPLACE INTO usuario_permissoes (usuario_id, permissao_id, concedida) VALUES (?, ?, 1)`,
+          `INSERT INTO usuario_permissoes (usuario_id, permissao_id, concedida, deleted_at) VALUES (?, ?, 1, NULL)
+           ON CONFLICT(usuario_id, permissao_id) DO UPDATE SET concedida = 1, deleted_at = NULL`,
           [usuarioId, perm.id]
         );
       }
@@ -821,7 +898,7 @@ async function anexarPermissoesAdicionaisD1(db, rows) {
       `SELECT up.usuario_id, p.chave
        FROM usuario_permissoes up
        JOIN permissoes p ON p.id = up.permissao_id
-       WHERE up.concedida = 1`
+       WHERE up.concedida = 1 AND up.deleted_at IS NULL`
     );
     const mapExtras = {};
     for (const e of extras) {
@@ -842,10 +919,15 @@ async function anexarPermissoesAdicionaisD1(db, rows) {
 // ─── Autenticação por Request ────────────────────────────────────────────────
 async function autenticarRequest(request, db, secret) {
   const authHeader = request.headers.get('Authorization') || '';
-  if (!authHeader.startsWith('Bearer ')) {
+  let token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  // Mesmo comportamento do Express (src/middleware/auth.js): aceita ?token= para recursos
+  // binários carregados por <img>/<a> (fotos e nota fiscal), que não enviam cabeçalho.
+  if (!token) {
+    try { token = String(new URL(request.url).searchParams.get('token') || '').trim(); } catch (_) { token = ''; }
+  }
+  if (!token) {
     return { erro: jsonResponse({ success: false, message: 'Token não fornecido.' }, 401) };
   }
-  const token = authHeader.slice(7).trim();
   try {
     const decoded = await verifyJwt(token, secret);
     let usuario;
@@ -987,6 +1069,8 @@ let _dbInitPromise = null;
 async function ensureDbInit(db) {
   if (_dbInitPromise) return _dbInitPromise;
   _dbInitPromise = (async () => {
+    // Soft delete em usuario_permissoes (bases D1 anteriores à coluna deleted_at)
+    try { await d1Run(db, 'ALTER TABLE usuario_permissoes ADD COLUMN deleted_at DATETIME'); } catch (_) { }
     try {
       await d1Run(db, 'CREATE INDEX IF NOT EXISTS idx_ocorrencias_del_created ON ocorrencias(deleted_at, created_at DESC)');
       await d1Run(db, 'CREATE INDEX IF NOT EXISTS idx_ocorrencias_status ON ocorrencias(status, deleted_at)');
@@ -997,6 +1081,21 @@ async function ensureDbInit(db) {
     } catch (_) { }
   })();
   return _dbInitPromise;
+}
+
+// ─── Ocorrências: caixa de status padronizada e ciclo de vida do equipamento ──
+const STATUS_OCORRENCIA_VALIDOS = ['aberto', 'em_andamento', 'resolvido'];
+function normalizarStatusOcorrencia(status) {
+  if (status === undefined || status === null || status === '') return status;
+  return String(status).trim().toLowerCase().replace(/[\s-]+/g, '_');
+}
+// Ao resolver a ocorrência, o equipamento vinculado (gravado na ocorrência) volta para 'bom'
+async function restaurarEquipamentoSeResolvidaD1(db, ocorrenciaId, status) {
+  if (status !== 'resolvido') return;
+  const oc = await d1First(db, `SELECT equipamento_id FROM ocorrencias WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [ocorrenciaId]);
+  if (oc && oc.equipamento_id) {
+    await d1Run(db, `UPDATE equipamentos SET estado = 'bom', updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [oc.equipamento_id]);
+  }
 }
 
 // ─── Handler Principal do Cloudflare Pages Functions ─────────────────────────
@@ -1355,14 +1454,7 @@ export async function onRequest(context) {
         user_agent: userAgent
       });
 
-      return jsonResponse({
-        success: true,
-        emailEnviado,
-        message: emailEnviado
-          ? 'Link de recuperação enviado com sucesso para seu e-mail!'
-          : msgGenerica,
-        data: { linkAtivacao, emailEnviado }
-      });
+      return jsonResponse({ success: true, message: msgGenerica });
     }
 
     if (route === '/auth/verificar-token-ativacao' && method === 'GET') {
@@ -1445,6 +1537,13 @@ export async function onRequest(context) {
     // ─── A partir daqui todas as rotas exigem JWT válido ─────────────────────
 
     // ─── Streaming de Fotos / Imagens Binárias com Cache HTTP de 24h ─────────────
+    // Exigem JWT (cabeçalho ou ?token=): fotos de usuários/ocorrências e notas fiscais
+    // não podem ser acessadas anonimamente por enumeração de ID (LGPD).
+    if (method === 'GET' && /^\/(ocorrencias|equipamentos|usuarios)\/\d+\/(foto|nota-fiscal)$/.test(route)) {
+      const authBinario = await autenticarRequest(request, db, jwtSecret);
+      if (authBinario.erro) return authBinario.erro;
+    }
+
     const matchOcorrenciaFoto = route.match(/^\/ocorrencias\/(\d+)\/foto$/);
     if (matchOcorrenciaFoto && method === 'GET') {
       const id = matchOcorrenciaFoto[1];
@@ -1462,7 +1561,7 @@ export async function onRequest(context) {
       return new Response(parsed.bytes, {
         headers: {
           'Content-Type': parsed.mime,
-          'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800',
+          'Cache-Control': 'private, max-age=86400, stale-while-revalidate=604800',
           'Access-Control-Allow-Origin': '*'
         }
       });
@@ -1485,7 +1584,7 @@ export async function onRequest(context) {
       return new Response(parsed.bytes, {
         headers: {
           'Content-Type': parsed.mime,
-          'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800',
+          'Cache-Control': 'private, max-age=86400, stale-while-revalidate=604800',
           'Access-Control-Allow-Origin': '*'
         }
       });
@@ -1510,7 +1609,7 @@ export async function onRequest(context) {
         headers: {
           'Content-Type': parsed.mime,
           'Content-Disposition': `inline; filename="${safeName}"`,
-          'Cache-Control': 'public, max-age=86400',
+          'Cache-Control': 'private, max-age=86400',
           'Access-Control-Allow-Origin': '*'
         }
       });
@@ -1533,7 +1632,7 @@ export async function onRequest(context) {
       return new Response(parsed.bytes, {
         headers: {
           'Content-Type': parsed.mime,
-          'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800',
+          'Cache-Control': 'private, max-age=86400, stale-while-revalidate=604800',
           'Access-Control-Allow-Origin': '*'
         }
       });
@@ -1919,9 +2018,11 @@ export async function onRequest(context) {
         await syncPermissoesExtrasUsuarioD1(db, targetUserId, permissoes_adicionais);
       }
 
+      // O colaborador SEMPRE recebe o link seguro para definir a própria senha (uso único).
+      // Nenhuma senha trafega por e-mail, inclusive quando o admin define uma senha direta.
       let linkAtivacao = null;
       let emailEnviado = false;
-      if (porEmail) {
+      try {
         const rawToken = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
         const tokenHash = await sha256Hex(rawToken);
         await d1Run(
@@ -1933,7 +2034,7 @@ export async function onRequest(context) {
         const htmlEmail = gerarTemplateEmail({
           titulo: 'Ativação de Conta e Definição de Senha',
           saudacao: String(nome).trim(),
-          mensagemPrincipal: 'Seu cadastro de acesso ao <strong>HUB ES+</strong> foi criado com o cargo <strong>' + perfilFinal + '</strong>. Clique no botão abaixo para definir sua senha de acesso e ativar sua conta.',
+          mensagemPrincipal: 'Seu cadastro de acesso ao <strong>HUB ES+</strong> foi criado com o cargo <strong>' + perfilFinal + '</strong>. Clique no botão abaixo para definir sua própria senha de acesso. Por segurança, nenhuma senha é enviada por e-mail.',
           botaoTexto: 'Criar Minha Senha e Ativar Conta',
           botaoUrl: linkAtivacao,
           rodapeAviso: 'Este link é seguro, de uso único e expira em 48 horas.'
@@ -1943,6 +2044,8 @@ export async function onRequest(context) {
           assunto: 'Ativação de Acesso - HUB ES+',
           html: htmlEmail
         });
+      } catch (mailErr) {
+        console.error('[D1 USUARIOS] Falha ao gerar/enviar e-mail de ativação:', mailErr.message);
       }
 
       await registrarAuditoria(db, {
@@ -1950,9 +2053,7 @@ export async function onRequest(context) {
         acao: 'CRIAR_USUARIO',
         entidade: 'usuarios',
         entidade_id: targetUserId,
-        descricao: porEmail
-          ? 'Usuário "' + nome + '" (' + cleanEmail + ') cadastrado com envio de link de ativação. (Email enviado: ' + (emailEnviado ? 'SIM' : 'NÃO') + ')'
-          : 'Usuário "' + nome + '" (' + cleanEmail + ') criado com perfil ' + perfilFinal + '.',
+        descricao: 'Usuário "' + nome + '" (' + cleanEmail + ') criado com perfil ' + perfilFinal + '. Link de ativação enviado por e-mail: ' + (emailEnviado ? 'SIM' : 'NÃO') + '.',
         ip,
         user_agent: userAgent
       });
@@ -1960,12 +2061,10 @@ export async function onRequest(context) {
       return jsonResponse({
         success: true,
         emailEnviado,
-        message: porEmail
-          ? (emailEnviado
-            ? 'Usuário cadastrado com sucesso! Link seguro de ativação enviado para o e-mail ' + cleanEmail + '.'
-            : 'Usuário cadastrado com sucesso! O link direto de ativação foi gerado.')
-          : 'Usuário cadastrado com sucesso.',
-        data: { id: res.insertId, linkAtivacao, emailEnviado }
+        message: emailEnviado
+          ? 'Usuário cadastrado com sucesso! Link seguro para definir a senha enviado para ' + cleanEmail + '.'
+          : 'Usuário cadastrado com sucesso, mas o e-mail com o link de ativação não pôde ser enviado. Peça ao colaborador para usar "Esqueci minha senha" na tela de login.',
+        data: { id: targetUserId, linkAtivacao, emailEnviado }
       }, 201);
     }
 
@@ -2108,7 +2207,7 @@ export async function onRequest(context) {
       const q = url.searchParams.get('q');
       let conds = ['o.deleted_at IS NULL'];
       let params = [];
-      if (status) { conds.push('o.status = ?'); params.push(status); }
+      if (status) { conds.push('LOWER(o.status) = ?'); params.push(normalizarStatusOcorrencia(status)); }
       if (q) {
         conds.push('(o.local LIKE ? OR o.descricao LIKE ? OR o.tipo LIKE ?)');
         params.push(`%${q}%`, `%${q}%`, `%${q}%`);
@@ -2116,7 +2215,7 @@ export async function onRequest(context) {
       const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get('limit') || '50', 10)));
       const rows = await d1All(
         db,
-        `SELECT o.id, o.local, o.descricao, o.tipo, o.status,
+        `SELECT o.id, o.local, o.descricao, o.tipo, LOWER(o.status) AS status,
                 o.nivel_atendimento, o.equipamento_id, o.parecer_tecnico,
                 CASE WHEN o.foto_url LIKE 'data:%' THEN ('/api/v1/ocorrencias/' || o.id || '/foto') ELSE o.foto_url END AS foto_url,
                 o.anexo_url, o.anexo_nome,
@@ -2140,7 +2239,7 @@ export async function onRequest(context) {
     if (matchOcorrenciaId && method === 'GET') {
       const row = await d1First(
         db,
-        `SELECT o.id, o.local, o.descricao, o.tipo, o.status,
+        `SELECT o.id, o.local, o.descricao, o.tipo, LOWER(o.status) AS status,
                 o.nivel_atendimento, o.equipamento_id, o.parecer_tecnico,
                 o.foto_url, o.anexo_url, o.anexo_nome,
                 o.created_at, o.updated_at,
@@ -2159,6 +2258,9 @@ export async function onRequest(context) {
     }
 
     if (route === '/ocorrencias' && method === 'POST') {
+      if (!hasPerm(auth, 'ocorrencias.criar')) {
+        return jsonResponse({ success: false, message: 'Acesso negado. Permissão necessária: ocorrencias.criar' }, 403);
+      }
       const body = await getBodyData(request);
       const { local, descricao, tipo, responsavel_id, nivel_atendimento, equipamento_id, foto_url, foto_base64, anexo_url, anexo_nome } = body;
       if (!local || String(local).trim().length < 3) {
@@ -2188,10 +2290,17 @@ export async function onRequest(context) {
     }
 
     if (matchOcorrenciaId && method === 'PUT') {
+      if (!hasPerm(auth, 'ocorrencias.editar')) {
+        return jsonResponse({ success: false, message: 'Acesso negado. Permissão necessária: ocorrencias.editar' }, 403);
+      }
       const id = matchOcorrenciaId[1];
-      const { local, descricao, tipo, status, nivel_atendimento, parecer_tecnico, responsavel_id, equipamento_id } = await getBodyData(request);
+      const { local, descricao, tipo, status: statusRaw, nivel_atendimento, parecer_tecnico, responsavel_id, equipamento_id } = await getBodyData(request);
+      const status = normalizarStatusOcorrencia(statusRaw);
+      if (status && !STATUS_OCORRENCIA_VALIDOS.includes(status)) {
+        return jsonResponse({ success: false, message: `Status inválido. Use: ${STATUS_OCORRENCIA_VALIDOS.join(', ')}` }, 422);
+      }
       const eqId = equipamento_id ? Number(equipamento_id) : null;
-      await d1Run(
+      const updOc = await d1Run(
         db,
         `UPDATE ocorrencias SET local = COALESCE(?, local), descricao = COALESCE(?, descricao), tipo = COALESCE(?, tipo),
          status = COALESCE(?, status), nivel_atendimento = COALESCE(?, nivel_atendimento),
@@ -2200,17 +2309,21 @@ export async function onRequest(context) {
          updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`,
         [local || null, descricao || null, tipo || null, status || null, nivel_atendimento || null, parecer_tecnico || null, responsavel_id || null, eqId, id]
       );
-      if (status === 'resolvido' && eqId) {
-        await d1Run(db, `UPDATE equipamentos SET estado = 'bom', updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [eqId]);
-      }
+      if (!updOc.affectedRows) return jsonResponse({ success: false, message: 'Ocorrência não encontrada.' }, 404);
+      // Usa o equipamento gravado na ocorrência (o corpo pode omitir equipamento_id)
+      await restaurarEquipamentoSeResolvidaD1(db, id, status);
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'EDITAR_OCORRENCIA', entidade: 'ocorrencias', entidade_id: Number(id), descricao: `Ocorrência #${id} atualizada.`, ip, user_agent: userAgent });
       return jsonResponse({ success: true, message: 'Ocorrência atualizada com sucesso.' });
     }
 
     const matchOcorrenciaAssumir = route.match(/^\/ocorrencias\/(\d+)\/assumir$/);
     if (matchOcorrenciaAssumir && (method === 'PATCH' || method === 'POST')) {
+      if (!hasAnyPerm(auth, ['ocorrencias.assumir', 'ocorrencias.editar'])) {
+        return jsonResponse({ success: false, message: 'Acesso negado. Permissão necessária: ocorrencias.assumir' }, 403);
+      }
       const id = matchOcorrenciaAssumir[1];
-      await d1Run(db, `UPDATE ocorrencias SET responsavel_id = ?, status = 'em_andamento', updated_at = datetime('now') WHERE id = ?`, [usuario.id, id]);
+      const updAssumir = await d1Run(db, `UPDATE ocorrencias SET responsavel_id = ?, status = 'em_andamento', updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [usuario.id, id]);
+      if (!updAssumir.affectedRows) return jsonResponse({ success: false, message: 'Ocorrência não encontrada.' }, 404);
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'ASSUMIR_OCORRENCIA', entidade: 'ocorrencias', entidade_id: Number(id), descricao: `Chamado #${id} assumido por ${usuario.nome}.`, ip, user_agent: userAgent });
       return jsonResponse({
         success: true,
@@ -2221,9 +2334,15 @@ export async function onRequest(context) {
 
     const matchOcorrenciaEscalonar = route.match(/^\/ocorrencias\/(\d+)\/escalonar$/);
     if (matchOcorrenciaEscalonar && (method === 'PATCH' || method === 'POST')) {
+      if (!hasAnyPerm(auth, ['ocorrencias.escalonar', 'ocorrencias.editar'])) {
+        return jsonResponse({ success: false, message: 'Acesso negado. Permissão necessária: ocorrencias.escalonar' }, 403);
+      }
       const id = matchOcorrenciaEscalonar[1];
       const { nivel, nivel_atendimento, parecer_tecnico } = await getBodyData(request);
       const novoNivel = nivel || nivel_atendimento || 'N2';
+      if (!['N1', 'N2', 'N3'].includes(novoNivel)) {
+        return jsonResponse({ success: false, message: 'Nível de escalonamento inválido. Use N1, N2 ou N3.' }, 422);
+      }
       const atual = await d1First(db, `SELECT id, nivel_atendimento, parecer_tecnico FROM ocorrencias WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
       if (!atual) return jsonResponse({ success: false, message: 'Ocorrência não encontrada.' }, 404);
 
@@ -2233,7 +2352,7 @@ export async function onRequest(context) {
         parecerAtualizado = parecerAtualizado ? `${parecerAtualizado}\n${entrada}` : entrada;
       }
 
-      await d1Run(db, `UPDATE ocorrencias SET nivel_atendimento = ?, parecer_tecnico = ?, updated_at = datetime('now') WHERE id = ?`, [novoNivel, parecerAtualizado, id]);
+      await d1Run(db, `UPDATE ocorrencias SET nivel_atendimento = ?, parecer_tecnico = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [novoNivel, parecerAtualizado, id]);
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'ESCALONAR_OCORRENCIA', entidade: 'ocorrencias', entidade_id: Number(id), descricao: `Ocorrência #${id} escalonada para ${novoNivel}.`, ip, user_agent: userAgent });
       return jsonResponse({
         success: true,
@@ -2244,16 +2363,39 @@ export async function onRequest(context) {
 
     const matchOcorrenciaStatus = route.match(/^\/ocorrencias\/(\d+)\/status$/);
     if (matchOcorrenciaStatus && method === 'PATCH') {
+      if (!hasAnyPerm(auth, ['ocorrencias.editar', 'ocorrencias.atender', 'ocorrencias.fechar'])) {
+        return jsonResponse({ success: false, message: 'Acesso negado. Permissão necessária: ocorrencias.editar | ocorrencias.atender | ocorrencias.fechar' }, 403);
+      }
       const id = matchOcorrenciaStatus[1];
-      const { status } = await getBodyData(request);
-      await d1Run(db, `UPDATE ocorrencias SET status = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [status, id]);
-      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'ALTERAR_STATUS_OCORRENCIA', entidade: 'ocorrencias', entidade_id: Number(id), descricao: `Status da ocorrência #${id} alterado para ${status}.`, ip, user_agent: userAgent });
+      const bodyStatus = await getBodyData(request);
+      const status = normalizarStatusOcorrencia(bodyStatus.status);
+      if (!STATUS_OCORRENCIA_VALIDOS.includes(status)) {
+        return jsonResponse({ success: false, message: `Status inválido. Use: ${STATUS_OCORRENCIA_VALIDOS.join(', ')}` }, 422);
+      }
+      const atualStatus = await d1First(db, `SELECT id, parecer_tecnico FROM ocorrencias WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+      if (!atualStatus) return jsonResponse({ success: false, message: 'Ocorrência não encontrada.' }, 404);
+      // Parecer informado na mudança de status (obrigatório no frontend ao resolver) é anexado ao histórico
+      const parecerInformado = bodyStatus.parecer_tecnico ? String(bodyStatus.parecer_tecnico).trim() : '';
+      if (parecerInformado) {
+        const entrada = `[${new Date().toLocaleString('pt-BR')}] Status alterado para ${status} por ${usuario.nome}:\n${parecerInformado}\n`;
+        const parecerAtualizado = atualStatus.parecer_tecnico ? `${atualStatus.parecer_tecnico}\n${entrada}` : entrada;
+        await d1Run(db, `UPDATE ocorrencias SET status = ?, parecer_tecnico = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [status, parecerAtualizado, id]);
+      } else {
+        await d1Run(db, `UPDATE ocorrencias SET status = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [status, id]);
+      }
+      // Paridade com o Express: resolver a ocorrência restaura o equipamento vinculado para 'bom'
+      await restaurarEquipamentoSeResolvidaD1(db, id, status);
+      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'ALTERAR_STATUS_OCORRENCIA', entidade: 'ocorrencias', entidade_id: Number(id), descricao: `Status da ocorrência #${id} alterado para ${status}.${parecerInformado ? ` Parecer: ${parecerInformado}` : ''}`, ip, user_agent: userAgent });
       return jsonResponse({ success: true, message: `Status alterado para ${status}.` });
     }
 
     if (matchOcorrenciaId && method === 'DELETE') {
+      if (!hasPerm(auth, 'ocorrencias.excluir')) {
+        return jsonResponse({ success: false, message: 'Acesso negado. Permissão necessária: ocorrencias.excluir' }, 403);
+      }
       const id = matchOcorrenciaId[1];
-      await d1Run(db, `UPDATE ocorrencias SET deleted_at = datetime('now') WHERE id = ?`, [id]);
+      const delOc = await d1Run(db, `UPDATE ocorrencias SET deleted_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [id]);
+      if (!delOc.affectedRows) return jsonResponse({ success: false, message: 'Ocorrência não encontrada.' }, 404);
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'EXCLUIR_OCORRENCIA', entidade: 'ocorrencias', entidade_id: Number(id), descricao: `Ocorrência #${id} removida.`, ip, user_agent: userAgent });
       return jsonResponse({ success: true, message: 'Ocorrência removida.' });
     }

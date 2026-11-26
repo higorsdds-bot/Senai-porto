@@ -68,7 +68,8 @@ class ApiService {
       return url;
     }
     let cleanUrl = url.startsWith('/') ? url : `/${url}`;
-    if (cleanUrl.startsWith('/api/') && cleanUrl.includes('/foto')) {
+    // Recursos binários autenticados (fotos e nota fiscal) carregados via <img>/<a> recebem ?token=
+    if (cleanUrl.startsWith('/api/') && (cleanUrl.includes('/foto') || cleanUrl.includes('/nota-fiscal'))) {
       const token = this.getToken();
       if (token && !cleanUrl.includes('token=')) {
         cleanUrl += (cleanUrl.includes('?') ? '&' : '?') + `token=${encodeURIComponent(token)}`;
