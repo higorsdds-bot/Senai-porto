@@ -374,7 +374,7 @@ INSERT OR IGNORE INTO permissoes (chave, nome, descricao) VALUES
   ('rh.gerenciar', 'Gerenciar Colaboradores de RH', 'Gestão de pessoas e documentos');
 
 -- ============================================================
-============================================================
+-- ============================================================
 -- SEED DE USUARIOS COM HASH BCRYPT VALIDO
 -- ============================================================
 -- Upsert all seed users with correct bcrypt hashes

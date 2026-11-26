@@ -6,7 +6,7 @@ const express = require('express');
 const router = express.Router();
 const { getPool } = require('../config/database');
 const { authMiddleware } = require('../middleware/auth');
-const { requirePermission } = require('../middleware/permissions');
+const { requirePermission, hasPermission } = require('../middleware/permissions');
 
 router.use(authMiddleware);
 
@@ -112,7 +112,8 @@ router.get(['/', '/stats'], requirePermission('dashboard.visualizar'), async (re
         eventos: eventos[0],
         insumos: insumos[0],
         usuarios: usuarios[0],
-        ultimas_acoes: auditoria
+        // Trilha de auditoria apenas para ADMIN/ADMINISTRADOR ou auditoria.visualizar
+        ultimas_acoes: (await hasPermission(req.usuario, 'auditoria.visualizar')) ? auditoria : []
       }
     });
   } catch (err) {

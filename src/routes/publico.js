@@ -39,7 +39,8 @@ router.get('/comunicados/:id', async (req, res) => {
     const [rows] = await pool.query(
       `SELECT c.id, c.titulo, c.mensagem, c.prioridade, c.created_at, c.autor_id, u.nome AS autor_nome
        FROM comunicados c LEFT JOIN usuarios u ON u.id = c.autor_id
-       WHERE c.id = ? AND c.deleted_at IS NULL LIMIT 1`,
+       WHERE c.id = ? AND c.deleted_at IS NULL
+         AND (c.destinatario_perfil = 'TODOS' OR c.destinatario_perfil IS NULL) LIMIT 1`,
       [req.params.id]
     );
     if (!rows.length) return res.status(404).json({ success: false, message: 'Comunicado não encontrado.' });

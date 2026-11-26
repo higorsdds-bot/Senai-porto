@@ -749,7 +749,7 @@ router.get('/verificar-token-ativacao', async (req, res) => {
       });
     }
 
-    if (item.status === 'REJEITADO' || item.status === 'BLOQUEADO' || item.status === 'INATIVO') {
+    if (item.status === 'PENDENTE' || item.status === 'REJEITADO' || item.status === 'BLOQUEADO' || item.status === 'INATIVO') {
       return res.status(403).json({
         success: false,
         message: 'Esta conta não está autorizada para ativação.'
@@ -788,7 +788,9 @@ router.post('/esqueci-senha', async (req, res) => {
       [cleanEmail]
     );
 
-    if (!rows.length) {
+    // Só emite link para contas ATIVO ou AGUARDANDO_ATIVACAO: contas PENDENTE, INATIVO,
+    // BLOQUEADO ou REJEITADO não podem usar a recuperação para contornar aprovação/bloqueio.
+    if (!rows.length || !['ATIVO', 'AGUARDANDO_ATIVACAO'].includes(rows[0].status)) {
       return res.json({ success: true, message: msgGenerica });
     }
 
@@ -930,7 +932,7 @@ router.post('/ativar-conta', async (req, res) => {
       });
     }
 
-    if (item.status === 'REJEITADO' || item.status === 'BLOQUEADO' || item.status === 'INATIVO') {
+    if (item.status === 'PENDENTE' || item.status === 'REJEITADO' || item.status === 'BLOQUEADO' || item.status === 'INATIVO') {
       return res.status(403).json({
         success: false,
         message: 'Esta conta está inativa ou rejeitada e não pode ser ativada.'

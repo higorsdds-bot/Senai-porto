@@ -25,13 +25,16 @@ window.IndicadoresModule = {
     `;
 
     try {
+      // Só consulta os módulos que o perfil pode ver (evita 403 desnecessários na API)
+      const isAdm = window.Auth?.isAdmin?.();
+      const pode = (...ps) => isAdm || ps.some(p => window.Auth?.hasPermission(p));
       const [ocorrenciasRes, comprasRes, limpezaRes, setoresRes, eventosRes, equipamentosRes] = await Promise.all([
-        window.API.getOcorrencias().catch(() => []),
-        window.API.getCompras().catch(() => []),
-        window.API.getLimpeza().catch(() => []),
+        pode('ocorrencias.visualizar') ? window.API.getOcorrencias().catch(() => []) : Promise.resolve([]),
+        pode('compras.visualizar', 'compras.visualizar_pedidos', 'compras.visualizar_proprias') ? window.API.getCompras().catch(() => []) : Promise.resolve([]),
+        pode('limpeza.visualizar') ? window.API.getLimpeza().catch(() => []) : Promise.resolve([]),
         window.API.getSetores().catch(() => []),
-        window.API.getEventos().catch(() => []),
-        window.API.getEquipamentos().catch(() => [])
+        pode('eventos.visualizar') ? window.API.getEventos().catch(() => []) : Promise.resolve([]),
+        pode('equipamentos.visualizar') ? window.API.getEquipamentos().catch(() => []) : Promise.resolve([])
       ]);
 
       const ocorrencias = Array.isArray(ocorrenciasRes) ? ocorrenciasRes : [];

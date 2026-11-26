@@ -547,15 +547,155 @@ function expandImpliedPermissions(permSet) {
 }
 
 // ─── Utilitários de Resposta HTTP e CORS ─────────────────────────────────────
+// O cabeçalho Access-Control-Allow-Origin é definido por requisição em onRequest(),
+// somente para a origem do próprio site, previews *.hub-es-secult.pages.dev e desenvolvimento local.
 const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept',
   'Content-Type': 'application/json; charset=utf-8'
 };
 
+const ORIGENS_PERMITIDAS_REGEX = [
+  /^https:\/\/([a-z0-9-]+\.)?hub-es-secult\.pages\.dev$/i,
+  /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i
+];
+
+function origemPermitida(origin, env) {
+  if (!origin) return false;
+  const extras = String(env?.ALLOWED_ORIGINS || '').split(',').map(o => o.trim()).filter(Boolean);
+  if (extras.includes(origin)) return true;
+  return ORIGENS_PERMITIDAS_REGEX.some(re => re.test(origin));
+}
+
+function aplicarCors(response, request, env) {
+  const origin = request.headers.get('Origin');
+  let res = response;
+  try {
+    res.headers.set('Vary', 'Origin');
+  } catch (_) {
+    // Respostas com cabeçalhos imutáveis (ex.: Response.redirect) são clonadas
+    res = new Response(response.body, response);
+    res.headers.set('Vary', 'Origin');
+  }
+  if (origemPermitida(origin, env)) {
+    res.headers.set('Access-Control-Allow-Origin', origin);
+  } else {
+    res.headers.delete('Access-Control-Allow-Origin');
+  }
+  return res;
+}
+
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: corsHeaders });
+}
+
+// ─── RBAC por rota (espelho de src/routes/*.js) ──────────────────────────────
+// Cada entrada: [métodos, regex da rota, permissões aceitas (basta uma)].
+// ADMIN e ADMINISTRADOR têm bypass (hasAnyPerm). Rotas sem entrada exigem apenas login
+// (ex.: GET /setores, GET /usuarios com campos básicos, /auth/*). Regras de negócio
+// adicionais (dono do registro, governança do perfil ADMIN, filtros por linha) ficam nos handlers.
+const ROUTE_PERMISSIONS = [
+  [['GET'], /^\/dashboard(\/stats)?$/, ['dashboard.visualizar']],
+  [['GET'], /^\/dashboard\/indicadores$/, ['indicadores.visualizar']],
+  [['POST'], /^\/setores$/, ['setores.criar']],
+  [['GET'], /^\/usuarios\/permissoes-disponiveis$/, ['usuarios.visualizar']],
+  [['GET'], /^\/usuarios\/pre-cadastros$/, ['usuarios.pre_cadastrar', 'usuarios.visualizar']],
+  [['POST'], /^\/usuarios\/pre-cadastro$/, ['usuarios.pre_cadastrar', 'usuarios.criar']],
+  [['PUT'], /^\/usuarios\/pre-cadastro\/\d+$/, ['usuarios.pre_cadastrar', 'usuarios.editar']],
+  [['GET'], /^\/usuarios\/\d+$/, ['usuarios.visualizar']],
+  [['POST'], /^\/usuarios$/, ['usuarios.criar']],
+  [['PUT', 'DELETE'], /^\/usuarios\/\d+$/, ['usuarios.editar']],
+  [['PATCH'], /^\/usuarios\/\d+\/status$/, ['usuarios.bloquear']],
+  [['GET'], /^\/ocorrencias(\/\d+(\/foto)?)?$/, ['ocorrencias.visualizar']],
+  [['POST'], /^\/ocorrencias$/, ['ocorrencias.criar']],
+  [['PUT'], /^\/ocorrencias\/\d+$/, ['ocorrencias.editar']],
+  [['PATCH', 'POST'], /^\/ocorrencias\/\d+\/assumir$/, ['ocorrencias.assumir', 'ocorrencias.editar']],
+  [['PATCH', 'POST'], /^\/ocorrencias\/\d+\/escalonar$/, ['ocorrencias.escalonar', 'ocorrencias.editar']],
+  [['PATCH'], /^\/ocorrencias\/\d+\/status$/, ['ocorrencias.editar', 'ocorrencias.atender', 'ocorrencias.fechar']],
+  [['DELETE'], /^\/ocorrencias\/\d+$/, ['ocorrencias.excluir']],
+  [['GET'], /^\/compras(\/\d+)?$/, ['compras.visualizar', 'compras.visualizar_pedidos', 'compras.visualizar_proprias']],
+  [['POST'], /^\/compras$/, ['compras.criar']],
+  [['PATCH'], /^\/compras\/\d+\/status$/, ['compras.aprovar']],
+  [['PATCH', 'POST'], /^\/compras\/\d+\/entrada$/, ['compras.receber']],
+  [['DELETE'], /^\/compras\/\d+$/, ['compras.excluir']],
+  [['GET'], /^\/insumos(\/historico|\/\d+(\/movimentacoes)?)?$/, ['insumos.visualizar']],
+  [['POST'], /^\/insumos$/, ['insumos.criar']],
+  [['PUT'], /^\/insumos\/\d+$/, ['insumos.editar']],
+  [['POST'], /^\/insumos\/\d+\/movimentar$/, ['insumos.movimentar', 'insumos.baixar']],
+  [['DELETE'], /^\/insumos\/\d+$/, ['insumos.excluir']],
+  [['GET'], /^\/equipamentos(\/\d+(\/historico|\/foto|\/nota-fiscal)?)?$/, ['equipamentos.visualizar']],
+  [['POST'], /^\/equipamentos$/, ['equipamentos.criar']],
+  [['PUT'], /^\/equipamentos\/\d+$/, ['equipamentos.editar']],
+  [['POST'], /^\/equipamentos\/\d+\/(movimentar|baixa)$/, ['equipamentos.editar']],
+  [['DELETE'], /^\/equipamentos\/\d+$/, ['equipamentos.excluir']],
+  [['GET'], /^\/eventos(\/\d+)?$/, ['eventos.visualizar']],
+  [['POST'], /^\/eventos$/, ['eventos.criar']],
+  [['PUT'], /^\/eventos\/\d+$/, ['eventos.editar']],
+  [['DELETE'], /^\/eventos\/\d+$/, ['eventos.excluir']],
+  [['GET'], /^\/comunicados(\/\d+)?$/, ['comunicados.visualizar']],
+  [['POST'], /^\/comunicados$/, ['comunicados.criar']],
+  [['DELETE'], /^\/comunicados\/\d+$/, ['comunicados.excluir']],
+  [['GET'], /^\/limpeza(\/\d+)?$/, ['limpeza.visualizar']],
+  [['POST'], /^\/limpeza$/, ['limpeza.criar']],
+  [['PUT'], /^\/limpeza\/\d+$/, ['limpeza.editar']],
+  [['PATCH'], /^\/limpeza\/\d+\/status$/, ['limpeza.editar']],
+  [['DELETE'], /^\/limpeza\/\d+$/, ['limpeza.excluir']],
+  [['GET'], /^\/documentos(\/\d+)?$/, ['documentos.visualizar']],
+  [['GET'], /^\/documentos\/\d+\/download$/, ['documentos.baixar']],
+  [['POST'], /^\/documentos$/, ['documentos.enviar', 'documentos.criar']],
+  [['PUT'], /^\/documentos\/\d+$/, ['documentos.enviar', 'documentos.criar', 'documentos.editar']],
+  [['PATCH'], /^\/documentos\/\d+\/status$/, ['documentos.arquivar']],
+  [['DELETE'], /^\/documentos\/\d+$/, ['documentos.excluir']],
+  [['GET'], /^\/advertencias(\/\d+)?$/, ['advertencias.visualizar']],
+  [['POST'], /^\/advertencias$/, ['advertencias.solicitar']],
+  [['POST'], /^\/advertencias\/\d+\/(aceitar|aprovar|rejeitar|revogar)$/, ['advertencias.visualizar', 'advertencias.solicitar', 'advertencias.aplicar', 'advertencias.homologar']],
+  [['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], /^\/auditoria(\/.*)?$/, ['auditoria.visualizar']],
+  [['POST'], /^\/auditoria\/solicitacoes\/\d+\/(aprovar|rejeitar)$/, ['usuarios.aprovar']],
+  [['PUT'], /^\/auditoria\/solicitacoes\/\d+$/, ['usuarios.aprovar']],
+  [['POST'], /^\/auditoria\/usuarios\/\d+\/reenviar-ativacao$/, ['usuarios.aprovar']]
+];
+
+// Retorna uma resposta 403 quando o usuário não possui nenhuma das permissões exigidas
+// por QUALQUER entrada que case com a rota (todas as entradas aplicáveis precisam ser atendidas).
+function verificarPermissaoRota(auth, method, route) {
+  for (const [metodos, re, chaves] of ROUTE_PERMISSIONS) {
+    if (!metodos.includes(method) || !re.test(route)) continue;
+    if (!hasAnyPerm(auth, chaves)) {
+      return jsonResponse({
+        success: false,
+        message: `Acesso negado. Necessária uma destas permissões: ${chaves.join(', ')}`
+      }, 403);
+    }
+  }
+  return null;
+}
+
+const PERFIS_VALIDOS = [
+  'ADMIN', 'ADMIN_GERAL', 'ADMINISTRADOR', 'GESTOR', 'GESTOR_RH', 'ANALISTA_RH', 'RH',
+  'GESTOR_INFRA', 'TECNICO_N3', 'TECNICO_N2', 'TECNICO_N1', 'TECNICO', 'GESTOR_OPERADOR',
+  'OPERADOR', 'ADMINISTRACAO', 'LIMPEZA'
+];
+
+// Perfis de destinatário de comunicado visíveis ao usuário (null = vê todos).
+// Espelho de src/routes/comunicados.js: ADMIN, ADMINISTRADOR e GESTOR veem todos.
+function perfisDestinatarioComunicado(usuario) {
+  const perfil = String(usuario?.perfil || '').toUpperCase().trim();
+  if (['ADMIN', 'ADMIN_GERAL', 'ADMINISTRADOR', 'GESTOR'].includes(perfil)) return null;
+  const perfis = [perfil];
+  if (perfil.startsWith('GESTOR_')) perfis.push('GESTOR');
+  if (perfil.startsWith('TECNICO')) perfis.push('TECNICO', 'OPERADOR');
+  if (['ANALISTA_RH', 'RH'].includes(perfil)) perfis.push('RH', 'OPERADOR');
+  if (perfil === 'ADMINISTRACAO') perfis.push('ADMINISTRADOR', 'OPERADOR');
+  return [...new Set(perfis)];
+}
+
+// Administrador Geral (governança de contas ADMIN e homologação de advertências)
+function isAdminGeral(usuario) {
+  return normalizeProfile(usuario?.perfil) === 'ADMIN';
+}
+
+function perfilEhAdmin(perfil) {
+  return normalizeProfile(perfil) === 'ADMIN';
 }
 
 // ─── JWT WebCrypto (HMAC SHA-256 Nativo) ─────────────────────────────────────
@@ -1099,12 +1239,18 @@ async function restaurarEquipamentoSeResolvidaD1(db, ocorrenciaId, status) {
 }
 
 // ─── Handler Principal do Cloudflare Pages Functions ─────────────────────────
+// Envolve o roteador para aplicar CORS restrito (origem do site + desenvolvimento local)
 export async function onRequest(context) {
+  const response = await handleRequest(context);
+  return aplicarCors(response, context.request, context.env);
+}
+
+async function handleRequest(context) {
   const { request, env } = context;
   const method = request.method.toUpperCase();
 
   if (method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: corsHeaders });
+    return new Response(null, { status: 204, headers: { ...corsHeaders, 'Access-Control-Max-Age': '86400' } });
   }
 
   const db = env.DB;
@@ -1169,7 +1315,8 @@ export async function onRequest(context) {
         db,
         `SELECT c.id, c.titulo, c.mensagem, c.prioridade, c.created_at, c.autor_id, u.nome AS autor_nome
          FROM comunicados c LEFT JOIN usuarios u ON u.id = c.autor_id
-         WHERE c.id = ? AND c.deleted_at IS NULL LIMIT 1`,
+         WHERE c.id = ? AND c.deleted_at IS NULL
+           AND (c.destinatario_perfil = 'TODOS' OR c.destinatario_perfil IS NULL) LIMIT 1`,
         [matchPubCom[1]]
       );
       if (!row) return jsonResponse({ success: false, message: 'Comunicado não encontrado.' }, 404);
@@ -1416,7 +1563,9 @@ export async function onRequest(context) {
       const user = await d1First(db, 'SELECT id, nome, email, status FROM usuarios WHERE email = ? AND deleted_at IS NULL LIMIT 1', [cleanEmail]);
 
       const msgGenerica = 'Se o e-mail informado estiver cadastrado em nossa base, um link seguro de recuperação foi enviado.';
-      if (!user) {
+      // Só emite link para contas ATIVO ou AGUARDANDO_ATIVACAO: contas PENDENTE, INATIVO,
+      // BLOQUEADO ou REJEITADO não podem usar a recuperação para contornar aprovação/bloqueio.
+      if (!user || !['ATIVO', 'AGUARDANDO_ATIVACAO'].includes(user.status)) {
         return jsonResponse({ success: true, message: msgGenerica });
       }
 
@@ -1475,6 +1624,9 @@ export async function onRequest(context) {
       );
       if (!item) return jsonResponse({ success: false, message: 'Link de ativação não encontrado ou expirado.' }, 400);
       if (item.usado_em) return jsonResponse({ success: false, message: 'Este link de ativação já foi utilizado.' }, 400);
+      if (!['ATIVO', 'AGUARDANDO_ATIVACAO'].includes(item.status)) {
+        return jsonResponse({ success: false, message: 'Esta conta está pendente, inativa, bloqueada ou rejeitada e não pode ser ativada por este link.' }, 403);
+      }
       if (item.expira_em) {
         const expDate = new Date(String(item.expira_em).replace(' ', 'T') + 'Z');
         if (!isNaN(expDate.getTime()) && expDate.getTime() < Date.now()) {
@@ -1504,7 +1656,7 @@ export async function onRequest(context) {
       const tokenHash = await sha256Hex(String(token).trim());
       const item = await d1First(
         db,
-        `SELECT t.id AS token_id, t.usuario_id, t.usado_em, t.expira_em, u.nome, u.email
+        `SELECT t.id AS token_id, t.usuario_id, t.usado_em, t.expira_em, u.nome, u.email, u.status
          FROM tokens_ativacao t
          JOIN usuarios u ON u.id = t.usuario_id
          WHERE t.token_hash = ? AND u.deleted_at IS NULL LIMIT 1`,
@@ -1512,6 +1664,10 @@ export async function onRequest(context) {
       );
       if (!item || item.usado_em) {
         return jsonResponse({ success: false, message: 'Link de ativação inválido ou já utilizado.' }, 400);
+      }
+      // Conta precisa estar aprovada (AGUARDANDO_ATIVACAO) ou ativa (redefinição de senha)
+      if (!['ATIVO', 'AGUARDANDO_ATIVACAO'].includes(item.status)) {
+        return jsonResponse({ success: false, message: 'Esta conta está pendente, inativa, bloqueada ou rejeitada e não pode ser ativada por este link.' }, 403);
       }
       if (item.expira_em) {
         const expDate = new Date(String(item.expira_em).replace(' ', 'T') + 'Z');
@@ -1542,6 +1698,9 @@ export async function onRequest(context) {
     if (method === 'GET' && /^\/(ocorrencias|equipamentos|usuarios)\/\d+\/(foto|nota-fiscal)$/.test(route)) {
       const authBinario = await autenticarRequest(request, db, jwtSecret);
       if (authBinario.erro) return authBinario.erro;
+      // Foto/NF de ocorrência e equipamento exigem a permissão de visualização do módulo
+      const negadoBinario = verificarPermissaoRota(authBinario, method, route);
+      if (negadoBinario) return negadoBinario;
     }
 
     const matchOcorrenciaFoto = route.match(/^\/ocorrencias\/(\d+)\/foto$/);
@@ -1641,6 +1800,10 @@ export async function onRequest(context) {
     const auth = await autenticarRequest(request, db, jwtSecret);
     if (auth.erro) return auth.erro;
     const { usuario, permissoes, modulos } = auth;
+
+    // RBAC central: aplica a matriz por rota (ROUTE_PERMISSIONS) antes de qualquer handler
+    const negadoRota = verificarPermissaoRota(auth, method, route);
+    if (negadoRota) return negadoRota;
 
     if (route === '/auth/me' && method === 'GET') {
       return jsonResponse({
@@ -1765,18 +1928,22 @@ export async function onRequest(context) {
         d1All(db, `SELECT a.id, a.acao, a.entidade, a.entidade_id, a.descricao, a.created_at, u.nome AS usuario_nome FROM auditoria a LEFT JOIN usuarios u ON u.id = a.usuario_id ORDER BY a.created_at DESC LIMIT 5`)
       ]);
 
+      // Cada bloco só é devolvido a quem pode ver o módulo correspondente; a trilha de
+      // auditoria (ultimas_acoes) fica restrita a ADMIN/ADMINISTRADOR/auditoria.visualizar.
+      // O frontend (dashboard.js) já trata blocos ausentes com fallback.
+      const bloco = (dados, chaves) => (hasAnyPerm(auth, chaves) ? dados : null);
       return jsonResponse({
         success: true,
         data: {
-          limpeza,
-          compras,
-          equipamentos,
-          documentos,
-          ocorrencias,
-          eventos,
-          insumos,
-          usuarios: usuariosStats,
-          ultimas_acoes: ultimasAcoes
+          limpeza: bloco(limpeza, ['limpeza.visualizar']),
+          compras: bloco(compras, ['compras.visualizar', 'compras.visualizar_pedidos', 'compras.visualizar_proprias']),
+          equipamentos: bloco(equipamentos, ['equipamentos.visualizar']),
+          documentos: bloco(documentos, ['documentos.visualizar']),
+          ocorrencias: bloco(ocorrencias, ['ocorrencias.visualizar']),
+          eventos: bloco(eventos, ['eventos.visualizar']),
+          insumos: bloco(insumos, ['insumos.visualizar']),
+          usuarios: bloco(usuariosStats, ['usuarios.visualizar']),
+          ultimas_acoes: hasPerm(auth, 'auditoria.visualizar') ? ultimasAcoes : []
         }
       });
     }
@@ -1881,7 +2048,7 @@ export async function onRequest(context) {
       return jsonResponse({
         success: true,
         message: 'Colaborador pré-cadastrado com sucesso! Encaminhado para aprovação do Administrador Geral.',
-        data: { id: solicitacaoId }
+        data: { id: res.insertId }
       }, 201);
     }
 
@@ -1928,6 +2095,9 @@ export async function onRequest(context) {
       const perfil = url.searchParams.get('perfil');
       const setor_id = url.searchParams.get('setor_id');
       const q = url.searchParams.get('q');
+      // Listagem auxiliar aberta a qualquer logado (dropdowns), mas campos sensíveis
+      // (e-mail, último acesso, heartbeat, permissões extras) só com usuarios.visualizar.
+      const listagemCompleta = hasPerm(auth, 'usuarios.visualizar');
 
       let conds = ['u.deleted_at IS NULL'];
       let params = [];
@@ -1935,8 +2105,26 @@ export async function onRequest(context) {
       if (perfil) { conds.push('u.perfil = ?'); params.push(perfil); }
       if (setor_id) { conds.push('u.setor_id = ?'); params.push(setor_id); }
       if (q) {
-        conds.push('(u.nome LIKE ? OR u.email LIKE ?)');
-        params.push(`%${q}%`, `%${q}%`);
+        if (listagemCompleta) {
+          conds.push('(u.nome LIKE ? OR u.email LIKE ?)');
+          params.push(`%${q}%`, `%${q}%`);
+        } else {
+          conds.push('u.nome LIKE ?');
+          params.push(`%${q}%`);
+        }
+      }
+
+      if (!listagemCompleta) {
+        const basicos = await d1All(
+          db,
+          `SELECT u.id, u.nome, u.perfil, u.setor_id, u.status, s.nome AS setor_nome
+           FROM usuarios u
+           LEFT JOIN setores s ON s.id = u.setor_id
+           WHERE ${conds.join(' AND ')}
+           ORDER BY u.nome ASC`,
+          params
+        );
+        return jsonResponse({ success: true, data: basicos });
       }
 
       const rows = await d1All(
@@ -1971,12 +2159,20 @@ export async function onRequest(context) {
     }
 
     if (route === '/usuarios' && method === 'POST') {
-      if (!hasAnyPerm(auth, ['usuarios.criar', 'usuarios.pre_cadastrar'])) {
+      // Paridade com o Express: criação direta exige usuarios.criar (pré-cadastro tem rota própria)
+      if (!hasPerm(auth, 'usuarios.criar')) {
         return jsonResponse({ success: false, message: 'Sem permissão para criar usuário.' }, 403);
       }
       const { nome, email, senha, perfil, setor_id, status, permissoes_adicionais, modo_senha, enviar_email_ativacao } = await getBodyData(request);
       if (!nome || !email) {
         return jsonResponse({ success: false, message: 'Nome e e-mail são obrigatórios.' }, 422);
+      }
+      if (perfil && !PERFIS_VALIDOS.includes(String(perfil))) {
+        return jsonResponse({ success: false, message: 'Perfil inválido.' }, 422);
+      }
+      // Governança: somente o Administrador Geral cria contas com perfil ADMIN
+      if (perfilEhAdmin(perfil) && !isAdminGeral(usuario)) {
+        return jsonResponse({ success: false, message: 'Apenas o Administrador Geral pode gerenciar contas do perfil ADMIN.' }, 403);
       }
       const cleanEmail = String(email).toLowerCase().trim();
       const dup = await d1First(db, 'SELECT id, deleted_at FROM usuarios WHERE email = ? LIMIT 1', [cleanEmail]);
@@ -2064,7 +2260,8 @@ export async function onRequest(context) {
         message: emailEnviado
           ? 'Usuário cadastrado com sucesso! Link seguro para definir a senha enviado para ' + cleanEmail + '.'
           : 'Usuário cadastrado com sucesso, mas o e-mail com o link de ativação não pôde ser enviado. Peça ao colaborador para usar "Esqueci minha senha" na tela de login.',
-        data: { id: targetUserId, linkAtivacao, emailEnviado }
+        // O link de uso único só é devolvido a ADMIN/ADMINISTRADOR (para repasse manual quando o e-mail falha)
+        data: { id: targetUserId, linkAtivacao: isUserAdmin(usuario) ? linkAtivacao : null, emailEnviado }
       }, 201);
     }
 
@@ -2076,6 +2273,20 @@ export async function onRequest(context) {
       const { nome, email, perfil, setor_id, status, senha, permissoes_adicionais } = await getBodyData(request);
       const atual = await d1First(db, `SELECT * FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
       if (!atual) return jsonResponse({ success: false, message: 'Usuário não encontrado.' }, 404);
+
+      // Governança (paridade com src/routes/usuarios.js): só o Administrador Geral altera
+      // contas ADMIN ou promove alguém (inclusive a si mesmo) ao perfil ADMIN.
+      if (perfil && !PERFIS_VALIDOS.includes(String(perfil))) {
+        return jsonResponse({ success: false, message: 'Perfil inválido.' }, 422);
+      }
+      if (!isAdminGeral(usuario) && (perfilEhAdmin(atual.perfil) || perfilEhAdmin(perfil))) {
+        return jsonResponse({ success: false, message: 'Apenas o Administrador Geral pode gerenciar contas do perfil ADMIN.' }, 403);
+      }
+      // Ninguém altera o próprio perfil ou status por esta rota (evita autopromoção/autodesbloqueio)
+      if (Number(id) === Number(usuario.id) && !isAdminGeral(usuario)
+        && ((perfil && perfil !== atual.perfil) || (status && status !== atual.status))) {
+        return jsonResponse({ success: false, message: 'Você não pode alterar o seu próprio perfil ou status.' }, 403);
+      }
 
       const cleanEmail = email ? String(email).toLowerCase().trim() : atual.email;
       if (cleanEmail !== atual.email) {
@@ -2148,13 +2359,23 @@ export async function onRequest(context) {
 
     const matchUsuarioStatus = route.match(/^\/usuarios\/(\d+)\/status$/);
     if (matchUsuarioStatus && method === 'PATCH') {
-      if (!hasAnyPerm(auth, ['usuarios.bloquear', 'usuarios.editar'])) {
+      if (!hasPerm(auth, 'usuarios.bloquear')) {
         return jsonResponse({ success: false, message: 'Sem permissão para alterar status de usuário.' }, 403);
       }
       const id = matchUsuarioStatus[1];
       const { status } = await getBodyData(request);
-      const targetUser = await d1First(db, 'SELECT id, nome, email, perfil, status FROM usuarios WHERE id = ? LIMIT 1', [id]);
-      await d1Run(db, `UPDATE usuarios SET status = ?, updated_at = datetime('now') WHERE id = ?`, [status, id]);
+      if (!['ATIVO', 'INATIVO', 'BLOQUEADO', 'PENDENTE', 'AGUARDANDO_ATIVACAO'].includes(status)) {
+        return jsonResponse({ success: false, message: 'Status inválido. Use ATIVO, INATIVO, BLOQUEADO, PENDENTE ou AGUARDANDO_ATIVACAO.' }, 422);
+      }
+      if (Number(id) === Number(usuario.id)) {
+        return jsonResponse({ success: false, message: 'Você não pode alterar o seu próprio status.' }, 422);
+      }
+      const targetUser = await d1First(db, 'SELECT id, nome, email, perfil, status FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1', [id]);
+      if (!targetUser) return jsonResponse({ success: false, message: 'Usuário não encontrado.' }, 404);
+      if (perfilEhAdmin(targetUser.perfil) && !isAdminGeral(usuario)) {
+        return jsonResponse({ success: false, message: 'Apenas o Administrador Geral pode alterar o status de outro Administrador.' }, 403);
+      }
+      await d1Run(db, `UPDATE usuarios SET status = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [status, id]);
       if (targetUser && targetUser.status === 'PENDENTE' && (status === 'ATIVO' || status === 'AGUARDANDO_ATIVACAO')) {
         try {
           const rawToken = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
@@ -2194,7 +2415,12 @@ export async function onRequest(context) {
       if (Number(id) === Number(usuario.id)) {
         return jsonResponse({ success: false, message: 'Você não pode excluir sua própria conta.' }, 422);
       }
-      await d1Run(db, `UPDATE usuarios SET deleted_at = datetime('now') WHERE id = ?`, [id]);
+      const alvoExclusao = await d1First(db, `SELECT id, perfil FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+      if (!alvoExclusao) return jsonResponse({ success: false, message: 'Usuário não encontrado.' }, 404);
+      if (perfilEhAdmin(alvoExclusao.perfil) && !isAdminGeral(usuario)) {
+        return jsonResponse({ success: false, message: 'Apenas o Administrador Geral pode remover outro Administrador.' }, 403);
+      }
+      await d1Run(db, `UPDATE usuarios SET deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [id]);
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'EXCLUIR_USUARIO', entidade: 'usuarios', entidade_id: Number(id), descricao: `Usuário #${id} removido (soft delete).`, ip, user_agent: userAgent });
       return jsonResponse({ success: true, message: 'Usuário removido com sucesso.' });
     }
@@ -2452,8 +2678,19 @@ export async function onRequest(context) {
          FROM compras c
          LEFT JOIN usuarios u ON u.id = c.solicitante_id
          LEFT JOIN setores s ON s.id = c.setor_id
-         WHERE c.id = ? AND c.deleted_at IS NULL LIMIT 1`,
-        [matchCompraId[1]]
+         WHERE c.id = ? AND c.deleted_at IS NULL
+           AND (
+             ? = 1
+             OR (? = 1 AND c.solicitante_id = ?)
+             OR (? = 1 AND c.status IN ('aprovado', 'entregue'))
+           ) LIMIT 1`,
+        [
+          matchCompraId[1],
+          hasPerm(auth, 'compras.visualizar') ? 1 : 0,
+          hasPerm(auth, 'compras.visualizar_proprias') ? 1 : 0,
+          usuario.id,
+          hasPerm(auth, 'compras.visualizar_pedidos') ? 1 : 0
+        ]
       );
       if (!row) return jsonResponse({ success: false, message: 'Compra não encontrada.' }, 404);
       return jsonResponse({ success: true, data: row });
@@ -2520,7 +2757,11 @@ export async function onRequest(context) {
     if (matchCompraStatus && method === 'PATCH') {
       const id = matchCompraStatus[1];
       const { status, justificativa } = await getBodyData(request);
-      await d1Run(db, `UPDATE compras SET status = ?, justificativa = COALESCE(?, justificativa), updated_at = datetime('now') WHERE id = ?`, [status, justificativa || null, id]);
+      if (!['pendente', 'aprovado', 'entregue', 'cancelado'].includes(status)) {
+        return jsonResponse({ success: false, message: 'Status inválido. Use: pendente, aprovado, entregue, cancelado.' }, 422);
+      }
+      const updStatusCompra = await d1Run(db, `UPDATE compras SET status = ?, justificativa = COALESCE(?, justificativa), updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [status, justificativa || null, id]);
+      if (!updStatusCompra.affectedRows) return jsonResponse({ success: false, message: 'Compra não encontrada.' }, 404);
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'STATUS_COMPRA', entidade: 'compras', entidade_id: Number(id), descricao: `Compra #${id} alterada para ${status}.`, ip, user_agent: userAgent });
       return jsonResponse({ success: true, message: `Status atualizado para ${status}.` });
     }
@@ -2528,14 +2769,16 @@ export async function onRequest(context) {
     const matchCompraEntrada = route.match(/^\/compras\/(\d+)\/entrada$/);
     if (matchCompraEntrada && (method === 'PATCH' || method === 'POST')) {
       const id = matchCompraEntrada[1];
-      await d1Run(db, `UPDATE compras SET status = 'entregue', updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [id]);
+      const updEntrada = await d1Run(db, `UPDATE compras SET status = 'entregue', updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [id]);
+      if (!updEntrada.affectedRows) return jsonResponse({ success: false, message: 'Compra não encontrada.' }, 404);
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'REGISTRAR_ENTRADA_COMPRA', entidade: 'compras', entidade_id: Number(id), descricao: `Entrada do pedido #${id} registrada.`, ip, user_agent: userAgent });
       return jsonResponse({ success: true, message: 'Entrada do pedido registrada.' });
     }
 
     if (matchCompraId && method === 'DELETE') {
       const id = matchCompraId[1];
-      await d1Run(db, `UPDATE compras SET deleted_at = datetime('now') WHERE id = ?`, [id]);
+      const delCompra = await d1Run(db, `UPDATE compras SET deleted_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [id]);
+      if (!delCompra.affectedRows) return jsonResponse({ success: false, message: 'Compra não encontrada.' }, 404);
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'DELETAR_COMPRA', entidade: 'compras', entidade_id: Number(id), descricao: `Compra #${id} removida.`, ip, user_agent: userAgent });
       return jsonResponse({ success: true, message: 'Compra removida.' });
     }
@@ -2641,6 +2884,16 @@ export async function onRequest(context) {
     if (matchInsumoMov && method === 'POST') {
       const id = matchInsumoMov[1];
       const { tipo, quantidade, local_origem, local_destino, observacao } = await getBodyData(request);
+      // Paridade com o Express: quem tem só insumos.baixar registra apenas saídas
+      if (!hasPerm(auth, 'insumos.movimentar') && tipo !== 'SAIDA') {
+        return jsonResponse({ success: false, message: 'Este perfil pode registrar somente saídas/baixas de estoque.' }, 403);
+      }
+      if (!['ENTRADA', 'SAIDA', 'AJUSTE', 'TRANSFERENCIA'].includes(tipo)) {
+        return jsonResponse({ success: false, message: 'Tipo inválido. Use: ENTRADA, SAIDA, AJUSTE, TRANSFERENCIA.' }, 422);
+      }
+      if (!Number.isSafeInteger(Number(quantidade)) || Number(quantidade) <= 0) {
+        return jsonResponse({ success: false, message: 'Quantidade deve ser um inteiro maior que zero.' }, 422);
+      }
       const item = await d1First(db, `SELECT * FROM insumos WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
       if (!item) return jsonResponse({ success: false, message: 'Insumo não encontrado.' }, 404);
 
@@ -3201,13 +3454,13 @@ export async function onRequest(context) {
       const prioridade = url.searchParams.get('prioridade');
       const destinatario_perfil = url.searchParams.get('destinatario_perfil');
       const q = url.searchParams.get('q');
-      const ehAdmin = isUserAdmin(usuario);
+      const perfisVisiveis = perfisDestinatarioComunicado(usuario);
 
       let conds = ['c.deleted_at IS NULL'];
       let params = [];
-      if (!ehAdmin) {
-        conds.push("(c.destinatario_perfil = 'TODOS' OR c.destinatario_perfil IS NULL OR c.destinatario_perfil = ? OR c.autor_id = ?)");
-        params.push(usuario.perfil, usuario.id);
+      if (perfisVisiveis) {
+        conds.push(`(c.destinatario_perfil = 'TODOS' OR c.destinatario_perfil IS NULL OR c.destinatario_perfil IN (${perfisVisiveis.map(() => '?').join(',')}) OR c.autor_id = ?)`);
+        params.push(...perfisVisiveis, usuario.id);
       }
       if (destinatario_perfil && destinatario_perfil !== 'TODOS_FILTRO') {
         conds.push('c.destinatario_perfil = ?');
@@ -3237,6 +3490,12 @@ export async function onRequest(context) {
         [matchComId[1]]
       );
       if (!row) return jsonResponse({ success: false, message: 'Comunicado não encontrado.' }, 404);
+      // Mesmo filtro de destinatário da listagem: comunicado de outro perfil responde como inexistente
+      const perfisVisiveisCom = perfisDestinatarioComunicado(usuario);
+      if (perfisVisiveisCom && row.destinatario_perfil && row.destinatario_perfil !== 'TODOS'
+        && !perfisVisiveisCom.includes(row.destinatario_perfil) && Number(row.autor_id) !== Number(usuario.id)) {
+        return jsonResponse({ success: false, message: 'Comunicado não encontrado.' }, 404);
+      }
       return jsonResponse({ success: true, data: row });
     }
 
@@ -3363,7 +3622,9 @@ export async function onRequest(context) {
 
       const rows = await d1All(
         db,
-        `SELECT d.id, d.titulo, d.descricao, d.nome_original, d.caminho, d.mime_type, d.tamanho, d.extensao, d.status, d.created_at,
+        `SELECT d.id, d.titulo, d.descricao, d.nome_original,
+                CASE WHEN d.caminho LIKE 'data:%' THEN ('/api/v1/documentos/' || d.id || '/download') ELSE d.caminho END AS caminho,
+                d.mime_type, d.tamanho, d.extensao, d.status, d.created_at,
                 d.setor_id, s.nome AS setor_nome,
                 d.responsavel_id, u.nome AS responsavel_nome
          FROM documentos d
@@ -3380,7 +3641,9 @@ export async function onRequest(context) {
     if (matchDocId && method === 'GET') {
       const row = await d1First(
         db,
-        `SELECT d.id, d.titulo, d.descricao, d.nome_original, d.caminho, d.mime_type, d.tamanho, d.extensao, d.status, d.created_at,
+        `SELECT d.id, d.titulo, d.descricao, d.nome_original,
+                CASE WHEN d.caminho LIKE 'data:%' THEN ('/api/v1/documentos/' || d.id || '/download') ELSE d.caminho END AS caminho,
+                d.mime_type, d.tamanho, d.extensao, d.status, d.created_at,
                 d.setor_id, s.nome AS setor_nome, d.responsavel_id, u.nome AS responsavel_nome
          FROM documentos d
          LEFT JOIN setores s ON s.id = d.setor_id
@@ -3554,6 +3817,11 @@ export async function onRequest(context) {
       if (!colaborador_id || !motivo || !descricao || !data_ocorrencia) {
         return jsonResponse({ success: false, message: 'Preencha colaborador, motivo, descrição e data da ocorrência.' }, 422);
       }
+      if (!['LEVE', 'MEDIA', 'GRAVE'].includes(String(gravidade || 'LEVE').toUpperCase())) {
+        return jsonResponse({ success: false, message: 'Gravidade deve ser: LEVE, MEDIA, GRAVE' }, 422);
+      }
+      const colaboradorAdv = await d1First(db, `SELECT id FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [colaborador_id]);
+      if (!colaboradorAdv) return jsonResponse({ success: false, message: 'Colaborador não encontrado.' }, 404);
       const ehAdminGeral = ['ADMIN', 'ADMIN_GERAL'].includes(String(usuario.perfil || '').toUpperCase());
       const deveAceitarJa = ehAdminGeral && (aceitar_imediatamente === true || aceitar_imediatamente === '1' || aceitar_imediatamente === 'true');
       const statusInicial = deveAceitarJa ? 'APLICADA' : 'PENDENTE';
@@ -3587,15 +3855,27 @@ export async function onRequest(context) {
     const matchAdvAction = route.match(/^\/advertencias\/(\d+)\/(aceitar|aprovar|rejeitar|revogar)$/);
     if (matchAdvAction && method === 'POST') {
       const [, id, action] = matchAdvAction;
+      // Paridade com src/routes/advertencias.js: somente o Administrador Geral (ADMIN) decide
+      if (!isAdminGeral(usuario)) {
+        return jsonResponse({ success: false, message: 'Apenas o Administrador Geral pode aceitar, rejeitar ou revogar advertências.' }, 403);
+      }
       const { motivo_decisao } = await getBodyData(request);
       const novoStatus = (action === 'aceitar' || action === 'aprovar') ? 'APLICADA' : (action === 'rejeitar' ? 'REJEITADA' : 'REVOGADA');
-      const parecer = motivo_decisao && String(motivo_decisao).trim()
-        ? String(motivo_decisao).trim()
-        : `Decisão (${novoStatus}) registrada pelo Administrador Geral.`;
+      const motivoInformado = motivo_decisao && String(motivo_decisao).trim() ? String(motivo_decisao).trim() : '';
+      if (!motivoInformado && (novoStatus === 'REJEITADA' || novoStatus === 'REVOGADA')) {
+        return jsonResponse({ success: false, message: novoStatus === 'REJEITADA' ? 'Informe a justificativa da rejeição.' : 'Informe a justificativa da revogação.' }, 422);
+      }
+      const advAtual = await d1First(db, `SELECT id, status FROM advertencias WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+      if (!advAtual) return jsonResponse({ success: false, message: 'Advertência não encontrada.' }, 404);
+      const statusExigido = novoStatus === 'REVOGADA' ? 'APLICADA' : 'PENDENTE';
+      if (advAtual.status !== statusExigido) {
+        return jsonResponse({ success: false, message: `Não é possível alterar uma advertência com status ${advAtual.status} para ${novoStatus}.` }, 400);
+      }
+      const parecer = motivoInformado || `Decisão (${novoStatus}) registrada pelo Administrador Geral.`;
 
       await d1Run(
         db,
-        `UPDATE advertencias SET status = ?, homologador_id = ?, motivo_decisao = ?, data_decisao = datetime('now'), updated_at = datetime('now') WHERE id = ?`,
+        `UPDATE advertencias SET status = ?, homologador_id = ?, motivo_decisao = ?, data_decisao = datetime('now'), updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`,
         [novoStatus, usuario.id, parecer, id]
       );
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: `${novoStatus}_ADVERTENCIA`, entidade: 'advertencias', entidade_id: Number(id), descricao: `Advertência #${id}: ${novoStatus}.`, ip, user_agent: userAgent });
@@ -3686,6 +3966,12 @@ export async function onRequest(context) {
         const { nome, email, perfil, setor_id, senha, permissoes_adicionais } = await getBodyData(request);
         const atual = await d1First(db, `SELECT * FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
         if (!atual) return jsonResponse({ success: false, message: 'Solicitação não encontrada.' }, 404);
+        if (perfil && !PERFIS_VALIDOS.includes(String(perfil))) {
+          return jsonResponse({ success: false, message: 'Perfil inválido.' }, 422);
+        }
+        if (!isAdminGeral(usuario) && (perfilEhAdmin(perfil) || perfilEhAdmin(atual.perfil))) {
+          return jsonResponse({ success: false, message: 'Apenas o Administrador Geral pode gerenciar contas do perfil ADMIN.' }, 403);
+        }
 
         const cleanEmail = email ? String(email).toLowerCase().trim() : atual.email;
         const nomeFinal = nome ? String(nome).trim() : atual.nome;
@@ -3733,6 +4019,12 @@ export async function onRequest(context) {
         const nomeFinal = nome && String(nome).trim().length >= 3 ? String(nome).trim() : atual.nome;
         const cleanEmail = email ? String(email).toLowerCase().trim() : atual.email;
         const perfilFinal = perfil || 'OPERADOR';
+        if (!PERFIS_VALIDOS.includes(String(perfilFinal))) {
+          return jsonResponse({ success: false, message: 'Perfil inválido.' }, 422);
+        }
+        if (!isAdminGeral(usuario) && (perfilEhAdmin(perfilFinal) || perfilEhAdmin(atual.perfil))) {
+          return jsonResponse({ success: false, message: 'Apenas o Administrador Geral pode gerenciar contas do perfil ADMIN.' }, 403);
+        }
         const setorFinal = setor_id !== undefined && setor_id !== '' ? Number(setor_id) : atual.setor_id;
 
         // Se o administrador informou uma senha provisória, salvamos seu hash
@@ -3760,9 +4052,9 @@ export async function onRequest(context) {
           await syncPermissoesExtrasUsuarioD1(db, Number(id), permissoes_adicionais);
         }
 
-        // Invalida tokens anteriores não utilizados
+        // Invalida tokens anteriores não utilizados (expira em vez de apagar: sem DELETE físico)
         try {
-          await d1Run(db, `DELETE FROM tokens_ativacao WHERE usuario_id = ? AND usado_em IS NULL`, [id]);
+          await d1Run(db, `UPDATE tokens_ativacao SET expira_em = datetime('now', '-1 second') WHERE usuario_id = ? AND usado_em IS NULL`, [id]);
         } catch (_) { }
 
         // Gera token de ativação seguro de alta entropia (64 caracteres hex)
@@ -3826,8 +4118,14 @@ export async function onRequest(context) {
       const matchRejeitar = route.match(/^\/auditoria\/solicitacoes\/(\d+)\/rejeitar$/);
       if (matchRejeitar && method === 'POST') {
         const id = matchRejeitar[1];
-        const solicitacao = await d1First(db, `SELECT nome, email FROM usuarios WHERE id = ? LIMIT 1`, [id]);
+        const solicitacao = await d1First(db, `SELECT nome, email, perfil FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+        if (!solicitacao) return jsonResponse({ success: false, message: 'Solicitação não encontrada.' }, 404);
+        if (perfilEhAdmin(solicitacao.perfil) && !isAdminGeral(usuario)) {
+          return jsonResponse({ success: false, message: 'Apenas o Administrador Geral pode gerenciar contas do perfil ADMIN.' }, 403);
+        }
         await d1Run(db, `UPDATE usuarios SET status = 'REJEITADO', deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`, [id]);
+        // Invalida links de ativação pendentes da conta rejeitada
+        try { await d1Run(db, `UPDATE tokens_ativacao SET expira_em = datetime('now', '-1 second') WHERE usuario_id = ? AND usado_em IS NULL`, [id]); } catch (_) { }
         await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'REJEITAR_CADASTRO', entidade: 'usuarios', entidade_id: Number(id), descricao: `Solicitação #${id} rejeitada.`, ip, user_agent: userAgent });
 
         if (solicitacao?.email) {
@@ -4007,9 +4305,10 @@ export async function onRequest(context) {
     }, 404);
   } catch (err) {
     console.error(`[API D1 ERROR] ${method} ${route}:`, err);
+    // Não expõe detalhes internos (SQL, stack) ao cliente; o erro completo fica no log da Function
     return jsonResponse({
       success: false,
-      message: err.message || 'Erro interno no servidor Cloudflare D1.'
+      message: 'Erro interno no servidor. Tente novamente em instantes.'
     }, 500);
   }
 }

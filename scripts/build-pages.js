@@ -70,10 +70,13 @@ fs.writeFileSync(path.join(distDir, '_redirects'), redirectsContent, 'utf8');
 console.log('[BUILD-PAGES] ✅ Arquivo _redirects configurado.');
 
 // 6. Gerar arquivo _headers para segurança e cache
+// Strict-Transport-Security: força HTTPS por 1 ano (inclui subdomínios de preview *.hub-es-secult.pages.dev).
+// CSP ainda não aplicada: depende de Tailwind CDN, Lucide, Chart.js, VLibras e scripts/handlers inline (ver relatório).
 const headersContent = `/*
   X-Frame-Options: SAMEORIGIN
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
 
 /assets/js/*
   Cache-Control: public, max-age=0, must-revalidate

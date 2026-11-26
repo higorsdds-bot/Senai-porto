@@ -254,6 +254,10 @@ window.DocumentosModule = {
     const totalArquivados = this.items.filter(d => d.status === 'arquivado').length;
     const bytesTotal = this.items.reduce((acc, d) => acc + Number(d.tamanho || 0), 0);
     const canUpload = window.Auth?.isAdmin() || window.Auth?.hasAnyPermission(['documentos.enviar', 'documentos.criar']);
+    // Cada ação respeita a própria permissão (mesma regra da API)
+    const canEditDoc = window.Auth?.isAdmin() || window.Auth?.hasAnyPermission(['documentos.enviar', 'documentos.criar', 'documentos.editar']);
+    const canArchiveDoc = window.Auth?.isAdmin() || window.Auth?.hasPermission('documentos.arquivar');
+    const canDeleteDoc = window.Auth?.isAdmin() || window.Auth?.hasPermission('documentos.excluir');
 
     return `
       <!-- Cards de Métricas -->
@@ -403,7 +407,7 @@ window.DocumentosModule = {
                             <i data-lucide="download" class="w-4 h-4"></i>
                           </button>
                           
-                          ${canUpload ? `
+                          ${canEditDoc ? `
                             <button 
                               type="button" 
                               onclick="window.DocumentosModule._openFormModal(document.getElementById('main-content'), ${item.id})" 
@@ -412,7 +416,8 @@ window.DocumentosModule = {
                             >
                               <i data-lucide="edit-3" class="w-4 h-4"></i>
                             </button>
-                            
+                          ` : ''}
+                          ${canArchiveDoc ? `
                             <button 
                               type="button" 
                               onclick="window.DocumentosModule._toggleStatus(document.getElementById('main-content'), ${item.id}, '${isAtivo ? 'arquivado' : 'ativo'}')" 
@@ -421,12 +426,13 @@ window.DocumentosModule = {
                             >
                               <i data-lucide="${isAtivo ? 'archive' : 'rotate-ccw'}" class="w-4 h-4"></i>
                             </button>
-                            
+                          ` : ''}
+                          ${canDeleteDoc ? `
                             <button 
                               type="button" 
                               onclick="window.DocumentosModule._confirmDelete(document.getElementById('main-content'), ${item.id})" 
                               class="p-2 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl transition-colors cursor-pointer"
-                              title="Excluir Permanentemente"
+                              title="Excluir Documento"
                             >
                               <i data-lucide="trash-2" class="w-4 h-4"></i>
                             </button>
@@ -1326,7 +1332,7 @@ window.DocumentosModule = {
     const mainContainer = container || document.getElementById('main-content');
     window.UI.confirmModal({
       title: 'Excluir Documento do Repositório?',
-      message: 'Tem certeza que deseja excluir permanentemente este documento? Esta ação será registrada na trilha de auditoria.',
+      message: 'Tem certeza que deseja excluir este documento? Ele deixará de aparecer no repositório. Esta ação será registrada na trilha de auditoria.',
       onConfirm: async () => {
         try {
           await window.API.deleteDocumento(id);

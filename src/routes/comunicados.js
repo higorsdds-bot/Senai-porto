@@ -78,6 +78,19 @@ router.get('/:id', requirePermission('comunicados.visualizar'), async (req, res)
       [req.params.id]
     );
     if (!rows.length) return res.status(404).json({ success: false, message: 'Comunicado não encontrado.' });
+    // Mesmo filtro de destinatário da listagem: comunicado de outro perfil responde como inexistente
+    const perfilUsuario = String(req.usuario.perfil || '').toUpperCase().trim();
+    if (!['ADMIN', 'ADMINISTRADOR', 'GESTOR'].includes(perfilUsuario)) {
+      const perfisEquivalentes = [perfilUsuario];
+      if (perfilUsuario.startsWith('GESTOR_')) perfisEquivalentes.push('GESTOR');
+      if (perfilUsuario.startsWith('TECNICO')) perfisEquivalentes.push('TECNICO', 'OPERADOR');
+      if (['ANALISTA_RH', 'RH'].includes(perfilUsuario)) perfisEquivalentes.push('RH', 'OPERADOR');
+      if (perfilUsuario === 'ADMINISTRACAO') perfisEquivalentes.push('ADMINISTRADOR', 'OPERADOR');
+      const dest = rows[0].destinatario_perfil;
+      if (dest && dest !== 'TODOS' && !perfisEquivalentes.includes(dest) && Number(rows[0].autor_id) !== Number(req.usuario.id)) {
+        return res.status(404).json({ success: false, message: 'Comunicado não encontrado.' });
+      }
+    }
     return res.json({ success: true, data: rows[0] });
   } catch (err) {
     return res.status(500).json({ success: false, message: 'Erro ao buscar comunicado.' });
