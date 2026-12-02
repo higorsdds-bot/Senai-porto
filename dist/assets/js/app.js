@@ -110,13 +110,21 @@ class AppRouter {
         moduleKey: 'advertencias',
         permissions: ['advertencias.visualizar', 'advertencias.solicitar', 'advertencias.aplicar', 'advertencias.homologar']
       },
+      'setores': {
+        title: 'Gestão de Setores',
+        module: window.SetoresModule,
+        navId: 'nav-setores',
+        moduleKey: 'setores',
+        permissions: ['setores.visualizar', 'setores.criar', 'setores.editar']
+      },
       'auditoria': {
         title: 'Auditoria & Governança',
         module: window.AuditoriaModule || (window.Modules && window.Modules.auditoria),
         navId: 'nav-auditoria',
         adminOnly: true,
         moduleKey: 'auditoria',
-        permissions: ['auditoria.visualizar']
+        // usuarios.aprovar (ex.: GESTOR_RH) acessa somente a fila de solicitações de cadastro
+        permissions: ['auditoria.visualizar', 'usuarios.aprovar']
       }
     };
   }
@@ -292,7 +300,7 @@ class AppRouter {
       return route.moduleKey === 'comunicacao' || route.moduleKey === 'agenda';
     }
     if (window.Auth?.isAdmin()) return true;
-    if (route.adminOnly && !window.Auth?.hasPermission('auditoria.visualizar')) return false;
+    if (route.adminOnly && !window.Auth?.hasAnyPermission(['auditoria.visualizar', 'usuarios.aprovar'])) return false;
     return !route.permissions || window.Auth?.canAccessModule(route.moduleKey, route.permissions);
   }
 

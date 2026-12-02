@@ -65,7 +65,7 @@ const AuditoriaModule = {
 
   async render(container) {
     // Verificação de permissão no frontend (o backend já valida estritamente no banco)
-    if (!window.Auth?.isAdmin() && !window.Auth?.hasPermission('auditoria.visualizar')) {
+    if (!window.Auth?.isAdmin() && !window.Auth?.hasAnyPermission(['auditoria.visualizar', 'usuarios.aprovar'])) {
       container.innerHTML = `
         <div class="max-w-md mx-auto my-16 bg-white rounded-3xl border border-rose-200 p-8 shadow-hub-md text-center">
           <div class="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-4 font-bold">
@@ -84,6 +84,9 @@ const AuditoriaModule = {
     }
 
     this._container = container;
+    // Quem tem só usuarios.aprovar (ex.: GESTOR_RH) vê apenas a fila de solicitações de cadastro
+    const modoAprovador = this._modoSomenteAprovacao();
+    if (modoAprovador) this._abaAtiva = 'solicitacoes';
     const abaInicial = this._abaAtiva || 'usuarios';
 
     container.innerHTML = `
@@ -570,10 +573,35 @@ const AuditoriaModule = {
       </div>
     `;
 
+    if (modoAprovador) this._aplicarModoAprovador(container);
     this._bind(container);
     await this._carregarTudo(container);
 
     if (window.lucide) lucide.createIcons();
+  },
+
+  _modoSomenteAprovacao() {
+    return !window.Auth?.isAdmin()
+      && !window.Auth?.hasPermission('auditoria.visualizar')
+      && !!window.Auth?.hasPermission('usuarios.aprovar');
+  },
+
+  // Restringe o painel à fila de aprovação: sem logs, sem usuários online, sem lista geral e sem perfis superiores
+  _aplicarModoAprovador(container) {
+    container.querySelectorAll('.tab-btn').forEach(btn => { if (btn.dataset.tab !== 'solicitacoes') btn.remove(); });
+    ['usuarios', 'online', 'logs'].forEach(aba => container.querySelector(`#aba-conteudo-${aba}`)?.remove());
+    container.querySelector('#aba-conteudo-solicitacoes')?.classList.remove('hidden');
+    ['#kpi-total-usuarios', '#kpi-online', '#kpi-total-logs'].forEach(sel => {
+      container.querySelector(sel)?.closest('.rounded-2xl')?.remove();
+    });
+    container.querySelector('#btn-testar-email-auditoria')?.remove();
+    const titulo = container.querySelector('h2');
+    if (titulo) titulo.textContent = 'Aprovação de Solicitações de Cadastro';
+    const subtitulo = titulo?.nextElementSibling;
+    if (subtitulo) subtitulo.textContent = 'Analise e libere os cadastros pendentes. Perfis ADMIN e ADMINISTRADOR só podem ser concedidos pela administração.';
+    // Perfis de nível superior e permissões avulsas ficam fora do alcance do aprovador
+    container.querySelectorAll('select[id$="-perfil"] option[value="ADMIN"], select[id$="-perfil"] option[value="ADMINISTRADOR"]').forEach(op => op.remove());
+    container.querySelectorAll('.aprovar-perm-extra-cb').forEach(cb => cb.closest('.rounded-2xl')?.classList.add('hidden'));
   },
 
   _bind(container) {
@@ -719,7 +747,8 @@ const AuditoriaModule = {
         const perfil = container.querySelector('#aprovar-user-perfil').value;
         const setorId = container.querySelector('#aprovar-user-setor')?.value;
         const senha = container.querySelector('#aprovar-user-senha')?.value;
-        const permissoes_adicionais = Array.from(container.querySelectorAll('.aprovar-perm-extra-cb:checked')).map(cb => cb.value);
+        // Aprovador restrito (só usuarios.aprovar) não envia permissões avulsas: o backend recusaria
+        const permissoes_adicionais = this._modoSomenteAprovacao() ? undefined : Array.from(container.querySelectorAll('.aprovar-perm-extra-cb:checked')).map(cb => cb.value);
         const btn = container.querySelector('#btn-confirmar-aprovacao');
 
         if (!nome || nome.length < 3) {
@@ -808,7 +837,8 @@ const AuditoriaModule = {
       const perfil = container.querySelector('#aprovar-user-perfil')?.value;
       const setorId = container.querySelector('#aprovar-user-setor')?.value;
       const senha = container.querySelector('#aprovar-user-senha')?.value;
-      const permissoes_adicionais = Array.from(container.querySelectorAll('.aprovar-perm-extra-cb:checked')).map(cb => cb.value);
+      // Aprovador restrito (só usuarios.aprovar) não envia permissões avulsas: o backend recusaria
+        const permissoes_adicionais = this._modoSomenteAprovacao() ? undefined : Array.from(container.querySelectorAll('.aprovar-perm-extra-cb:checked')).map(cb => cb.value);
 
       if (!nome || nome.length < 3) {
         if (window.UI?.toast) window.UI.toast({ title: 'Atenção', message: 'Informe o nome completo (mínimo 3 caracteres).', type: 'warning' });
@@ -1038,6 +1068,11 @@ const AuditoriaModule = {
   },
 
   async _carregarTudo(container) {
+    if (this._modoSomenteAprovacao()) {
+      await this._carregarSolicitacoes(container);
+      if (window.lucide) lucide.createIcons();
+      return;
+    }
     await Promise.allSettled([
       this._carregarUsuarios(container),
       this._carregarSolicitacoes(container),
@@ -1563,7 +1598,13 @@ const AuditoriaModule = {
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-hub-sm overflow-hidden">
           <div class="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3">
             <h4 class="text-xs font-extrabold text-slate-900 dark:text-slate-100">Últimos Eventos Auditados (${total} registros)</h4>
-            <span class="text-[11px] text-slate-400">Exibindo os 50 mais recentes</span>
+            <div class="flex items-center gap-3">
+              <span class="text-[11px] text-slate-400">Exibindo os 50 mais recentes</span>
+              ${(window.Auth?.isAdmin() || window.Auth?.hasPermission('auditoria.exportar')) ? `
+                <button type="button" id="btn-exportar-auditoria-csv" class="btn-secondary text-xs px-3 py-1.5 inline-flex items-center gap-1.5" title="Exportar a trilha de auditoria em CSV">
+                  <i data-lucide="download" class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400"></i> Exportar CSV
+                </button>` : ''}
+            </div>
           </div>
 
           <div class="overflow-x-auto hub-scrollbar">
@@ -1602,8 +1643,46 @@ const AuditoriaModule = {
             </table>
           </div>
         </div>`;
+      wrap.querySelector('#btn-exportar-auditoria-csv')?.addEventListener('click', (e) => this._exportarCsv(e.currentTarget));
     } catch (err) {
       wrap.innerHTML = `<div class="p-6 text-center text-xs text-red-500">${this._esc(err.message || 'Erro ao carregar logs.')}</div>`;
+    }
+  },
+
+  // Exporta a trilha de auditoria (até 5.000 registros mais recentes) em CSV compatível com Excel (pt-BR)
+  async _exportarCsv(botao) {
+    const textoOriginal = botao ? botao.innerHTML : '';
+    try {
+      if (botao) { botao.disabled = true; botao.textContent = 'Gerando CSV...'; }
+      const res = await window.API.exportarAuditoria({});
+      const registros = Array.isArray(res) ? res : (res?.data || []);
+      if (!registros.length) {
+        window.UI.toast({ title: 'Nada para exportar', message: 'Não há registros de auditoria.', type: 'info' });
+        return;
+      }
+      const celula = (v) => {
+        const t = v == null ? '' : String(v);
+        return /[";\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+      };
+      const cabecalho = ['ID', 'Data/Hora', 'Ação', 'Entidade', 'ID da Entidade', 'Usuário', 'E-mail', 'Descrição', 'IP'];
+      const linhas = registros.map(r => [
+        r.id, r.created_at, r.acao, r.entidade, r.entidade_id, r.usuario_nome || 'Sistema', r.usuario_email, r.descricao, r.ip
+      ].map(celula).join(';'));
+      const csv = '\uFEFF' + [cabecalho.join(';'), ...linhas].join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `auditoria_hub_es_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      window.UI.toast({ title: 'Exportação concluída', message: `${registros.length} registros exportados em CSV.`, type: 'success' });
+    } catch (err) {
+      window.UI.toast({ title: 'Falha na exportação', message: err.message || 'Não foi possível exportar a auditoria.', type: 'error' });
+    } finally {
+      if (botao) { botao.disabled = false; botao.innerHTML = textoOriginal; if (window.lucide) lucide.createIcons({ root: botao }); }
     }
   },
 

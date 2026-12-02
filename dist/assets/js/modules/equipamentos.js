@@ -1024,6 +1024,7 @@ window.EquipamentosModule = {
       const resp = await window.API.getEquipamentoHistorico(id);
       const eq = resp?.equipamento || resp?.data?.equipamento || this.items.find(i => Number(i.id) === Number(id)) || {};
       const movs = resp?.movimentacoes || resp?.data?.movimentacoes || [];
+      const ocorrencias = Array.isArray(resp?.ocorrencias) ? resp.ocorrencias : (resp?.data?.ocorrencias || []);
 
       const fotoUrl = eq.imagem_url ? window.API.resolveAssetUrl(eq.imagem_url) : null;
       const nfUrl = eq.nota_fiscal_url ? window.API.resolveAssetUrl(eq.nota_fiscal_url) : null;
@@ -1112,6 +1113,38 @@ window.EquipamentosModule = {
                     </div>
                   `;
                 }).join('')}
+              </div>
+            `}
+          </div>
+
+          <!-- Histórico de Manutenção Corretiva (ocorrências vinculadas) -->
+          <div>
+            <h5 class="font-extrabold text-slate-800 dark:text-slate-200 uppercase tracking-wider text-[11px] mb-2.5 flex items-center gap-1.5">
+              <i data-lucide="wrench" class="w-3.5 h-3.5 text-amber-600"></i> Histórico de Manutenção / Ocorrências (${ocorrencias.length})
+            </h5>
+            ${ocorrencias.length === 0 ? `
+              <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/40 text-center text-slate-400">
+                Nenhuma ocorrência técnica vinculada a este patrimônio.
+              </div>
+            ` : `
+              <div class="space-y-2.5 max-h-72 overflow-y-auto pr-1 hub-scrollbar">
+                ${ocorrencias.map(o => `
+                  <div class="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/70 space-y-1">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="font-bold text-slate-800 dark:text-slate-100">#OC-${Number(o.id)} • ${this._esc(o.titulo || o.tipo || 'Ocorrência')}</span>
+                      <span class="flex items-center gap-1.5">
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">${this._esc(o.nivel_atendimento || 'N1')}</span>
+                        ${window.UI.renderBadge(o.status)}
+                      </span>
+                    </div>
+                    <div class="text-[11px] text-slate-400 font-mono">${this._esc(this._fmtDate(o.created_at))} • Local: ${this._esc(o.local || '—')}</div>
+                    ${o.descricao ? `<div class="text-slate-600 dark:text-slate-300 line-clamp-2">${this._esc(o.descricao)}</div>` : ''}
+                    <div class="text-[11px] text-slate-500 dark:text-slate-400">
+                      <strong>Aberta por:</strong> ${this._esc(o.aberto_por_nome || '—')} • <strong>Técnico:</strong> ${this._esc(o.responsavel_nome || 'Não atribuído')}
+                    </div>
+                    ${o.parecer_tecnico ? `<details class="text-[11px] text-slate-600 dark:text-slate-300"><summary class="cursor-pointer font-bold">Parecer técnico</summary><pre class="whitespace-pre-wrap font-sans mt-1">${this._esc(o.parecer_tecnico)}</pre></details>` : ''}
+                  </div>
+                `).join('')}
               </div>
             `}
           </div>
