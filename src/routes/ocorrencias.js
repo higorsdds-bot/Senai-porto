@@ -372,6 +372,8 @@ router.patch('/:id/assumir', requireAnyPermission('ocorrencias.assumir', 'ocorre
   }
 });
 
+const PARECER_ESCALONAMENTO_MIN = 10;
+
 // ─── PATCH /api/v1/ocorrencias/:id/escalonar ─────────────────────────────────
 // Permite transferir o chamado entre N1 -> N2 -> N3 com histórico de parecer técnico
 router.patch('/:id/escalonar', requireAnyPermission('ocorrencias.escalonar', 'ocorrencias.editar'), async (req, res) => {
@@ -381,6 +383,11 @@ router.patch('/:id/escalonar', requireAnyPermission('ocorrencias.escalonar', 'oc
 
   if (!['N1', 'N2', 'N3'].includes(nivelFinal)) {
     return res.status(422).json({ success: false, message: 'Nível de escalonamento inválido. Use N1, N2 ou N3.' });
+  }
+  // Parecer técnico obrigatório: registra o diagnóstico que justifica o escalonamento
+  const parecerInformado = String(parecer_tecnico || '').trim();
+  if (parecerInformado.length < PARECER_ESCALONAMENTO_MIN) {
+    return res.status(422).json({ success: false, message: `Informe o parecer técnico do escalonamento (mínimo ${PARECER_ESCALONAMENTO_MIN} caracteres).` });
   }
 
   try {
@@ -393,11 +400,9 @@ router.patch('/:id/escalonar', requireAnyPermission('ocorrencias.escalonar', 'oc
 
     const nivelAnterior = current[0].nivel_atendimento || 'N1';
     let parecerAtualizado = current[0].parecer_tecnico || '';
-    if (parecer_tecnico && String(parecer_tecnico).trim().length > 0) {
-      const dataHora = new Date().toLocaleString('pt-BR');
-      const entrada = `[${dataHora}] Escalonado de ${nivelAnterior} para ${nivelFinal} por ${req.usuario.nome}:\n${parecer_tecnico.trim()}\n`;
-      parecerAtualizado = parecerAtualizado ? `${parecerAtualizado}\n${entrada}` : entrada;
-    }
+    const dataHora = new Date().toLocaleString('pt-BR');
+    const entrada = `[${dataHora}] Escalonado de ${nivelAnterior} para ${nivelFinal} por ${req.usuario.nome}:\n${parecerInformado}\n`;
+    parecerAtualizado = parecerAtualizado ? `${parecerAtualizado}\n${entrada}` : entrada;
 
     await pool.query(
       `UPDATE ocorrencias 

@@ -55,7 +55,7 @@ router.get('/eventos', async (req, res) => {
   try {
     const pool = getPool();
     const { status, q } = req.query;
-    let conds = ['e.deleted_at IS NULL'];
+    let conds = ['e.deleted_at IS NULL', "COALESCE(e.visibilidade, 'publico') = 'publico'"];
     let params = [];
     if (status) { conds.push('e.status = ?'); params.push(status); }
     if (q) { conds.push('(e.titulo LIKE ? OR e.local LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
@@ -83,7 +83,7 @@ router.get('/eventos/:id', async (req, res) => {
       `SELECT e.id, e.titulo, e.local, e.descricao, e.data, e.data_fim, e.status, e.created_at,
               e.responsavel_id, u.nome AS responsavel_nome
        FROM eventos e LEFT JOIN usuarios u ON u.id = e.responsavel_id
-       WHERE e.id = ? AND e.deleted_at IS NULL LIMIT 1`,
+       WHERE e.id = ? AND e.deleted_at IS NULL AND COALESCE(e.visibilidade, 'publico') = 'publico' LIMIT 1`,
       [req.params.id]
     );
     if (!rows.length) return res.status(404).json({ success: false, message: 'Evento não encontrado.' });

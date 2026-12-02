@@ -114,6 +114,54 @@ router.get('/:id/foto', requirePermission('equipamentos.visualizar'), async (req
   }
 });
 
+// GET /api/v1/equipamentos/:id/historico
+// Ficha do patrimônio: dados do bem, movimentações (quando a tabela existir) e ocorrências vinculadas
+// (histórico de manutenção corretiva). Espelho da rota equivalente da Function D1.
+router.get('/:id/historico', requirePermission('equipamentos.visualizar'), async (req, res) => {
+  try {
+    const pool = getPool();
+    const [rows] = await pool.query(
+      `SELECT e.*, u.nome AS responsavel_nome
+       FROM equipamentos e LEFT JOIN usuarios u ON u.id = e.responsavel_id
+       WHERE e.id = ? AND e.deleted_at IS NULL LIMIT 1`,
+      [req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ success: false, message: 'Equipamento não encontrado.' });
+    const equipamento = rows[0];
+    if (equipamento.imagem_url && String(equipamento.imagem_url).startsWith('data:')) {
+      equipamento.imagem_url = `/api/v1/equipamentos/${equipamento.id}/foto`;
+    }
+
+    // A tabela de movimentações patrimoniais pode não existir em bases MySQL antigas
+    let movimentacoes = [];
+    try {
+      const [movs] = await pool.query(
+        `SELECT m.* FROM equipamentos_movimentacoes m WHERE m.equipamento_id = ? ORDER BY m.data_movimentacao DESC, m.id DESC`,
+        [req.params.id]
+      );
+      movimentacoes = movs;
+    } catch (_) { movimentacoes = []; }
+
+    const [ocorrencias] = await pool.query(
+      `SELECT o.id, o.local, o.tipo, o.descricao, o.status, o.nivel_atendimento, o.parecer_tecnico,
+              o.created_at, o.updated_at,
+              o.usuario_id, ua.nome AS aberto_por_nome,
+              o.responsavel_id, ur.nome AS responsavel_nome
+       FROM ocorrencias o
+       LEFT JOIN usuarios ua ON ua.id = o.usuario_id
+       LEFT JOIN usuarios ur ON ur.id = o.responsavel_id
+       WHERE o.equipamento_id = ? AND o.deleted_at IS NULL
+       ORDER BY o.created_at DESC, o.id DESC`,
+      [req.params.id]
+    );
+
+    return res.json({ success: true, data: { equipamento, movimentacoes, ocorrencias } });
+  } catch (err) {
+    console.error('[EQUIPAMENTOS] GET historico:', err.message);
+    return res.status(500).json({ success: false, message: 'Erro ao carregar o histórico do equipamento.' });
+  }
+});
+
 // GET /api/v1/equipamentos/:id
 router.get('/:id', requirePermission('equipamentos.visualizar'), async (req, res) => {
   try {
