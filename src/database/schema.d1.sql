@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS documentos (
   tamanho          INTEGER,
   extensao         TEXT,
   status           TEXT NOT NULL DEFAULT 'ativo',
+  numero_ato       TEXT,             -- número oficial do ato gerado (ex.: 2026/552)
   deleted_at       DATETIME,
   created_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -166,6 +167,8 @@ CREATE TABLE IF NOT EXISTS limpeza (
   descricao      TEXT,
   status         TEXT NOT NULL DEFAULT 'pendente',
   data_prevista  DATETIME,
+  checklist      TEXT,               -- JSON da vistoria (recolhimento_lixo, higienizacao_pisos, reposicao_sabonete, reposicao_papel)
+  observacoes    TEXT,
   deleted_at     DATETIME,
   created_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -181,8 +184,15 @@ CREATE TABLE IF NOT EXISTS compras (
   descricao      TEXT,
   quantidade     INTEGER NOT NULL DEFAULT 1,
   valor_estimado REAL,
-  status         TEXT NOT NULL DEFAULT 'pendente',
+  status         TEXT NOT NULL DEFAULT 'pendente', -- pendente | em_cotacao | aprovado | entregue | cancelado
   justificativa  TEXT,
+  fornecedor     TEXT,
+  prazo_entrega  DATE,
+  proposta_url   TEXT,               -- anexo da proposta (data URL)
+  proposta_nome  TEXT,
+  insumo_id      INTEGER,            -- insumo que recebeu a entrada (NULL = sem movimentação de estoque)
+  recebido_por   INTEGER,
+  recebido_em    DATETIME,
   deleted_at     DATETIME,
   created_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -200,10 +210,23 @@ CREATE TABLE IF NOT EXISTS eventos (
   data           DATETIME NOT NULL,
   data_fim       DATETIME,
   status         TEXT NOT NULL DEFAULT 'agendado',
+  participantes  INTEGER,            -- número estimado de participantes
+  setor_id       INTEGER,
+  visibilidade   TEXT NOT NULL DEFAULT 'publico', -- publico | interno
   deleted_at     DATETIME,
   created_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (responsavel_id) REFERENCES usuarios(id) ON DELETE SET NULL
+);
+
+-- 11.1 DOCUMENTOS_NUMERACAO (numeração oficial sequencial por tipo e ano)
+-- Bases D1 já publicadas: a Function cria esta tabela e as colunas novas automaticamente (ensureDbInit).
+CREATE TABLE IF NOT EXISTS documentos_numeracao (
+  tipo          TEXT NOT NULL,
+  ano           INTEGER NOT NULL,
+  ultimo_numero INTEGER NOT NULL DEFAULT 0,
+  updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (tipo, ano)
 );
 
 -- 12. INSUMOS

@@ -4485,6 +4485,10 @@ async function handleRequest(context) {
         }
         return null;
       };
+      // Aprovador restrito não concede permissões avulsas (evita escalonamento de privilégio)
+      const negarPermissoesExtrasRestrito = (extras) => (aprovadorRestrito && Array.isArray(extras) && extras.length)
+        ? jsonResponse({ success: false, message: 'Seu perfil não pode conceder permissões adicionais. Solicite à administração.' }, 403)
+        : null;
 
       if (route === '/auditoria/exportar' && method === 'GET') {
         if (!hasPerm(auth, 'auditoria.exportar')) {
@@ -4584,7 +4588,7 @@ async function handleRequest(context) {
         if (perfil && !PERFIS_VALIDOS.includes(String(perfil))) {
           return jsonResponse({ success: false, message: 'Perfil inválido.' }, 422);
         }
-        const negadoEdicao = validarAlvoAprovadorRestrito(atual, perfil);
+        const negadoEdicao = validarAlvoAprovadorRestrito(atual, perfil) || negarPermissoesExtrasRestrito(permissoes_adicionais);
         if (negadoEdicao) return negadoEdicao;
         if (!isAdminGeral(usuario) && (perfilEhAdmin(perfil) || perfilEhAdmin(atual.perfil))) {
           return jsonResponse({ success: false, message: 'Apenas o Administrador Geral pode gerenciar contas do perfil ADMIN.' }, 403);
@@ -4610,7 +4614,7 @@ async function handleRequest(context) {
           );
         }
 
-        if (permissoes_adicionais !== undefined) {
+        if (permissoes_adicionais !== undefined && !aprovadorRestrito) {
           await syncPermissoesExtrasUsuarioD1(db, Number(id), permissoes_adicionais);
         }
 
@@ -4639,7 +4643,7 @@ async function handleRequest(context) {
         if (!PERFIS_VALIDOS.includes(String(perfilFinal))) {
           return jsonResponse({ success: false, message: 'Perfil inválido.' }, 422);
         }
-        const negadoAprovacao = validarAlvoAprovadorRestrito(atual, perfilFinal);
+        const negadoAprovacao = validarAlvoAprovadorRestrito(atual, perfilFinal) || negarPermissoesExtrasRestrito(permissoes_adicionais);
         if (negadoAprovacao) return negadoAprovacao;
         if (!isAdminGeral(usuario) && (perfilEhAdmin(perfilFinal) || perfilEhAdmin(atual.perfil))) {
           return jsonResponse({ success: false, message: 'Apenas o Administrador Geral pode gerenciar contas do perfil ADMIN.' }, 403);
@@ -4667,7 +4671,7 @@ async function handleRequest(context) {
           );
         }
 
-        if (permissoes_adicionais !== undefined) {
+        if (permissoes_adicionais !== undefined && !aprovadorRestrito) {
           await syncPermissoesExtrasUsuarioD1(db, Number(id), permissoes_adicionais);
         }
 

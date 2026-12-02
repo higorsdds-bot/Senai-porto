@@ -19,7 +19,7 @@ window.DocumentosModule = {
   activeTab: 'repositorio', // 'repositorio' | 'gerador'
 
   dadosGerador: {
-    numero: '2024/089',
+    numero: 'A DEFINIR', // número oficial reservado no servidor ao clicar em "Gerar Carta"
     solicitante: 'Instituto de Artes Visuais do ES',
     dataEvento: '15/07/2024',
     espaco: 'Auditório Principal (150 pax)',
@@ -766,9 +766,26 @@ window.DocumentosModule = {
         btnGerar.innerHTML = '<span class="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin mr-2"></span> Emitindo Carta Oficial...';
       }
 
-      const ano = new Date().getFullYear();
-      const seq = String(Math.floor(Math.random() * 900) + 100);
-      this.dadosGerador.numero = `${ano}/${seq}`;
+      // Número oficial sequencial reservado no servidor (sem repetição entre emissões)
+      try {
+        const reserva = await window.API.reservarNumeroDocumento('carta_anuencia');
+        if (!reserva?.numero) throw new Error('Resposta sem número oficial.');
+        this.dadosGerador.numero = reserva.numero;
+        this.dadosGerador.numeroReservado = true;
+        this.dadosGerador.arquivadoNumero = null;
+      } catch (errNumero) {
+        console.error('Falha ao reservar número da carta:', errNumero);
+        if (btnGerar) {
+          btnGerar.disabled = false;
+          btnGerar.innerHTML = textoOriginal;
+        }
+        window.UI.toast({
+          title: 'Não foi possível emitir',
+          message: errNumero.message || 'Falha ao obter o número oficial da carta. Tente novamente.',
+          type: 'error'
+        });
+        return;
+      }
       this.dadosGerador.solicitante = solicitante;
       this.dadosGerador.dataEvento = dataEvento;
       this.dadosGerador.espaco = espaco;
@@ -801,18 +818,8 @@ window.DocumentosModule = {
       let arquivado = false;
       try {
         if (!podeArquivar) throw Object.assign(new Error('sem permissão de arquivamento'), { semPermissao: true });
-        await window.API.createDocumento({
-          titulo: `Carta de Anuência Nº ${this.dadosGerador.numero} - ${solicitante}`,
-          descricao: `Autorização formal de uso do espaço "${espaco}" em ${dataEvento} (Público: ${publico}). Finalidade: ${finalidade}`,
-          setor_id: (this.setores && this.setores[0]) ? this.setores[0].id : 1,
-          nome_original: `Carta_Anuencia_${this.dadosGerador.numero.replace(/\//g, '_')}.pdf`,
-          caminho: `/documentos/cartas_anuencia/carta_${Date.now()}.pdf`,
-          mime_type: 'application/pdf',
-          extensao: 'pdf'
-        });
+        await this._arquivarCartaNoAcervo();
         arquivado = true;
-        const docs = await window.API.getDocumentos().catch(() => []);
-        if (Array.isArray(docs)) this.items = docs;
       } catch (err) {
         if (!err?.semPermissao) console.warn('Documento salvo no acervo com fallback local:', err);
       } finally {
@@ -872,15 +879,15 @@ window.DocumentosModule = {
           </div>
           <div class="flex items-center justify-between">
             <span class="text-slate-500 dark:text-slate-400 font-medium">Solicitante:</span>
-            <span class="font-bold text-slate-800 dark:text-slate-200 truncate max-w-[220px]">${this.dadosGerador.solicitante}</span>
+            <span class="font-bold text-slate-800 dark:text-slate-200 truncate max-w-[220px]">${this._esc(this.dadosGerador.solicitante)}</span>
           </div>
           <div class="flex items-center justify-between">
             <span class="text-slate-500 dark:text-slate-400 font-medium">Espaço Autorizado:</span>
-            <span class="font-bold text-slate-800 dark:text-slate-200 truncate max-w-[220px]">${this.dadosGerador.espaco}</span>
+            <span class="font-bold text-slate-800 dark:text-slate-200 truncate max-w-[220px]">${this._esc(this.dadosGerador.espaco)}</span>
           </div>
           <div class="flex items-center justify-between">
             <span class="text-slate-500 dark:text-slate-400 font-medium">Data do Evento:</span>
-            <span class="font-mono font-semibold text-slate-700 dark:text-slate-300">${this.dadosGerador.dataEvento}</span>
+            <span class="font-mono font-semibold text-slate-700 dark:text-slate-300">${this._esc(this.dadosGerador.dataEvento)}</span>
           </div>
           <div class="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
             <span class="text-slate-500 dark:text-slate-400 font-medium">Status do Acervo:</span>
@@ -1030,36 +1037,55 @@ window.DocumentosModule = {
     }
   },
 
+  // Registra a carta emitida no acervo uma única vez por número oficial (o servidor também é idempotente)
+  async _arquivarCartaNoAcervo() {
+    const numero = this.dadosGerador.numero;
+    const resultado = await window.API.createDocumento({
+      titulo: `Carta de Anuência Nº ${numero} - ${this.dadosGerador.solicitante}`,
+      descricao: `Autorização formal de uso do espaço "${this.dadosGerador.espaco}" em ${this.dadosGerador.dataEvento} (Público: ${this.dadosGerador.publico}). Finalidade: ${this.dadosGerador.finalidade}`,
+      setor_id: (this.setores && this.setores[0]) ? this.setores[0].id : 1,
+      numero_ato: numero,
+      nome_original: `Carta_Anuencia_${String(numero).replace(/\//g, '_')}.pdf`,
+      caminho: `/documentos/cartas_anuencia/carta_${String(numero).replace(/\//g, '_')}.pdf`,
+      mime_type: 'application/pdf',
+      extensao: 'pdf'
+    });
+    this.dadosGerador.arquivadoNumero = numero;
+    const docs = await window.API.getDocumentos().catch(() => null);
+    if (Array.isArray(docs)) this.items = docs;
+    return resultado;
+  },
+
   async _salvarNoRepositorio(container) {
     try {
+      if (!this.dadosGerador.numeroReservado) {
+        window.UI.toast({
+          title: 'Emita a carta primeiro',
+          message: 'Clique em "Gerar Carta" para obter o número oficial antes de arquivar.',
+          type: 'warning'
+        });
+        return;
+      }
+      if (this.dadosGerador.arquivadoNumero === this.dadosGerador.numero) {
+        window.UI.toast({
+          title: 'Já arquivada',
+          message: `A Carta de Anuência nº ${this.dadosGerador.numero} já está no Repositório Digital.`,
+          type: 'info'
+        });
+        return;
+      }
+
       window.UI.toast({
         title: 'Arquivando Documento',
         message: 'Registrando a Carta de Anuência no repositório digital...',
         type: 'info'
       });
-
-      const titulo = `Carta de Anuência Nº ${this.dadosGerador.numero} - ${this.dadosGerador.solicitante}`;
-      const descricao = `Autorização formal para uso do espaço "${this.dadosGerador.espaco}" em ${this.dadosGerador.dataEvento} (Público: ${this.dadosGerador.publico}). Finalidade: ${this.dadosGerador.finalidade}`;
-
-      await window.API.createDocumento({
-        titulo,
-        descricao,
-        setor_id: 1,
-        nome_original: `carta_anuencia_${this.dadosGerador.numero.replace(/\//g, '_')}.pdf`,
-        caminho: `/documentos/cartas_anuencia/carta_${Date.now()}.pdf`,
-        mime_type: 'application/pdf',
-        extensao: 'pdf'
-      });
-
+      await this._arquivarCartaNoAcervo();
       window.UI.toast({
         title: 'Documento Arquivado!',
-        message: 'A Carta de Anuência foi salva com sucesso no Repositório Digital.',
+        message: `A Carta de Anuência nº ${this.dadosGerador.numero} foi salva no Repositório Digital.`,
         type: 'success'
       });
-
-      const docs = await window.API.getDocumentos().catch(() => []);
-      if (Array.isArray(docs)) this.items = docs;
-
     } catch (err) {
       console.error('Erro ao salvar documento:', err);
       window.UI.toast({

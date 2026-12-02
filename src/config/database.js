@@ -167,6 +167,12 @@ async function initSchemaExtensions() {
       ADD COLUMN parecer_tecnico TEXT NULL AFTER equipamento_id
     `).catch(() => {});
 
+    // 8. Agenda (participantes/setor/visibilidade), compras (cotação, fornecedor, proposta, entrada no estoque),
+    //    limpeza (checklist) e numeração oficial de documentos. Somente alterações aditivas e idempotentes.
+    await require('../database/migrate-agenda-compras-limpeza-documentos')
+      .aplicarMigracao(p, { log: () => {} })
+      .catch(err => console.warn('[DATABASE] Aviso na migração de agenda/compras/limpeza/documentos:', err.message));
+
     await require('../database/seed').seed().catch(err => console.warn('[DATABASE] Aviso ao sincronizar contas de teste:', err.message));
     console.log('[DATABASE] ✅ Estrutura de extensões de schema verificada com sucesso.');
   } catch (err) {

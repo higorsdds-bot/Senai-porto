@@ -1,13 +1,53 @@
 /**
  * HUB ES+ - Módulo 9: Controle de Limpeza
- * Tabela: limpeza (id, responsavel_id, local, status)
+ * Tabela: limpeza (id, responsavel_id, local, descricao, data_prevista, status, checklist, observacoes)
  * Funcionalidades: gestão de rotinas e vistorias de higienização por local e responsável,
- * status (Limpo / Não Limpo / Em Execução), alternância rápida de status, filtros e CRUD.
+ * status (Limpo / Não Limpo / Em Execução), checklist da vistoria, observações,
+ * alternância rápida de status, filtros e CRUD.
  */
 
 window.LimpezaModule = {
   items: [],
   usuarios: [],
+  // Itens padrão da vistoria (mesmas chaves validadas no backend)
+  CHECKLIST_ITENS: [
+    { chave: 'recolhimento_lixo', rotulo: 'Recolhimento de lixo' },
+    { chave: 'higienizacao_pisos', rotulo: 'Higienização de pisos' },
+    { chave: 'reposicao_sabonete', rotulo: 'Reposição de sabonete' },
+    { chave: 'reposicao_papel', rotulo: 'Reposição de papel' }
+  ],
+
+  _lerChecklist(valor) {
+    if (!valor) return {};
+    if (typeof valor === 'object') return valor;
+    try { return JSON.parse(valor) || {}; } catch (_) { return {}; }
+  },
+
+  _renderChecklistInputs(checklist, prefixo) {
+    const marcado = this._lerChecklist(checklist);
+    return `
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        ${this.CHECKLIST_ITENS.map(it => `
+          <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200 cursor-pointer hover:border-teal-400">
+            <input type="checkbox" class="${prefixo}-checklist rounded text-teal-600 focus:ring-teal-500" value="${it.chave}" ${marcado[it.chave] ? 'checked' : ''}>
+            <span>${it.rotulo}</span>
+          </label>
+        `).join('')}
+      </div>`;
+  },
+
+  _coletarChecklist(prefixo) {
+    const resultado = {};
+    this.CHECKLIST_ITENS.forEach(it => { resultado[it.chave] = false; });
+    document.querySelectorAll(`.${prefixo}-checklist`).forEach(cb => { resultado[cb.value] = !!cb.checked; });
+    return resultado;
+  },
+
+  _formatarDataHora(valor) {
+    const m = String(valor || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+    if (!m) return '';
+    return `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` ${m[4]}:${m[5]}` : ''}`;
+  },
   searchTerm: '',
   statusFilter: '',
   currentPage: 1,
@@ -223,6 +263,14 @@ window.LimpezaModule = {
                             <i data-lucide="map-pin" class="w-4 h-4 text-sky-600 dark:text-sky-400"></i>
                             <span>${window.UI.escapeHtml(item.local)}</span>
                           </div>
+                          ${item.descricao ? `<p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1" title="${window.UI.escapeHtml(item.descricao)}">${window.UI.escapeHtml(item.descricao)}</p>` : ''}
+                          ${item.data_prevista ? `<p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">Previsto: ${this._formatarDataHora(item.data_prevista)}</p>` : ''}
+                          ${(() => {
+                            const ck = this._lerChecklist(item.checklist);
+                            const feitos = this.CHECKLIST_ITENS.filter(it => ck[it.chave]).length;
+                            return item.checklist ? `<p class="text-[11px] font-bold mt-0.5 ${feitos === this.CHECKLIST_ITENS.length ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}" title="${this.CHECKLIST_ITENS.map(it => `${ck[it.chave] ? '✓' : '✗'} ${it.rotulo}`).join(' | ')}">Checklist: ${feitos}/${this.CHECKLIST_ITENS.length}</p>` : '';
+                          })()}
+                          ${item.observacoes ? `<p class="text-[11px] italic text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1" title="${window.UI.escapeHtml(item.observacoes)}">Obs.: ${window.UI.escapeHtml(item.observacoes)}</p>` : ''}
                         </td>
                         <td class="px-6 py-4 text-slate-600 dark:text-slate-300">
                           <div class="flex items-center gap-1.5">
@@ -399,6 +447,27 @@ window.LimpezaModule = {
             <option value="em_execucao" ${item && item.status === 'em_execucao' ? 'selected' : ''}>Em Execução</option>
           </select>
         </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Descrição da Rotina</label>
+            <textarea name="descricao" rows="2" placeholder="Ex: Limpeza completa dos sanitários e reposição de insumos" class="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500">${window.UI.escapeHtml(item?.descricao || '')}</textarea>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Data Prevista</label>
+            <input type="datetime-local" name="data_prevista" value="${(() => { const m = String(item?.data_prevista || '').match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/); return m ? `${m[1]}T${m[2] || '08:00'}` : ''; })()}" class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500">
+          </div>
+        </div>
+
+        <div>
+          <p class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Checklist da Vistoria</p>
+          ${this._renderChecklistInputs(item?.checklist, 'form-limpeza')}
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Observações</label>
+          <textarea name="observacoes" rows="2" placeholder="Ocorrências, materiais em falta ou pontos de atenção..." class="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500">${window.UI.escapeHtml(item?.observacoes || '')}</textarea>
+        </div>
       </form>
     `;
 
@@ -412,10 +481,19 @@ window.LimpezaModule = {
         if (!window.UI.validateForm(form)) return false;
 
         const formData = new FormData(form);
+        const local = String(formData.get('local') || '').trim();
+        if (local.length < 3) {
+          window.UI.toast({ title: 'Local inválido', message: 'Informe o local com pelo menos 3 caracteres.', type: 'warning' });
+          return false;
+        }
         const payload = {
-          local: formData.get('local').trim(),
+          local,
           responsavel_id: Number(formData.get('responsavel_id')),
-          status: formData.get('status')
+          status: formData.get('status'),
+          descricao: String(formData.get('descricao') || '').trim() || null,
+          data_prevista: formData.get('data_prevista') || null,
+          observacoes: String(formData.get('observacoes') || '').trim() || null,
+          checklist: this._coletarChecklist('form-limpeza')
         };
 
         try {
@@ -498,6 +576,16 @@ window.LimpezaModule = {
             </div>
           </label>
         </div>
+
+        <div class="space-y-2">
+          <p class="text-xs font-semibold text-slate-700 dark:text-slate-300">Checklist da vistoria:</p>
+          ${this._renderChecklistInputs(item.checklist, 'vistoria')}
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Observações da vistoria</label>
+          <textarea id="vistoria-observacoes" rows="2" placeholder="Ex: Falta papel toalha no sanitário masculino." class="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500">${window.UI.escapeHtml(item.observacoes || '')}</textarea>
+        </div>
       </div>
     `;
 
@@ -512,8 +600,11 @@ window.LimpezaModule = {
         if (!checked) return false;
 
         try {
-          await window.API.updateLimpezaStatus(id, checked.value);
-          
+          await window.API.updateLimpezaStatus(id, checked.value, {
+            checklist: this._coletarChecklist('vistoria'),
+            observacoes: String(document.getElementById('vistoria-observacoes')?.value || '').trim() || null
+          });
+
           let msg = 'Ambiente marcado como Limpo.';
           if (checked.value === 'nao_limpo') msg = 'Ambiente marcado como Não Limpo (necessita limpeza).';
           if (checked.value === 'em_execucao') msg = 'Ambiente marcado como Em Higienização.';

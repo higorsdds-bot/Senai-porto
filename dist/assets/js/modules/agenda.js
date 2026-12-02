@@ -1,6 +1,9 @@
 /**
  * HUB ES+ - Módulo 5: Agenda Inteligente
- * Tabela: eventos (id, responsavel_id, titulo, local, descricao, data, data_fim, status)
+ * Tabela: eventos (id, responsavel_id, titulo, local, descricao, data, data_fim, status,
+ *                  participantes, setor_id, visibilidade)
+ * Regras: término obrigatório e posterior ao início; o backend recusa (409) reservas sobrepostas
+ * no mesmo espaço. Visitantes veem apenas eventos públicos.
  * Funcionalidades: listagem de eventos com visualização em cards responsivos,
  * filtro por texto/local/responsável/status, suporte completo a tema escuro e
  * agendamento de eventos para Operador, Gestor e Administrador.
@@ -9,6 +12,18 @@
 window.AgendaModule = {
   items: [],
   usuarios: [],
+  setores: [],
+  // Espaços físicos documentados do HUB ES+ (os locais já usados na agenda também entram na lista)
+  ESPACOS_PADRAO: [
+    'Auditório Principal',
+    'Espaço Coworking',
+    'Galeria Central de Exposições',
+    'Laboratório Criativo / FabLab',
+    'Estúdio de Gravação e Podcast',
+    'Estúdio de Vídeo e Transmissão',
+    'Sala Multiuso de Reuniões',
+    'Pátio Aberto / Área Externa'
+  ],
   searchTerm: '',
   statusFilter: '',
   responsavelFilter: '',
@@ -26,10 +41,12 @@ window.AgendaModule = {
         usuarios = [];
       } else {
         const podeVerUsuarios = window.Auth?.hasPermission('usuarios.visualizar');
-        const [eventosRes, usuariosRes] = await Promise.allSettled([
+        const [eventosRes, usuariosRes, setoresRes] = await Promise.allSettled([
           window.API.getEventos(),
-          podeVerUsuarios ? window.API.getUsuarios() : Promise.resolve([])
+          podeVerUsuarios ? window.API.getUsuarios() : Promise.resolve([]),
+          window.API.getSetores()
         ]);
+        this.setores = setoresRes.status === 'fulfilled' && Array.isArray(setoresRes.value) ? setoresRes.value : [];
 
         eventos = eventosRes.status === 'fulfilled' && Array.isArray(eventosRes.value)
           ? eventosRes.value
@@ -170,7 +187,10 @@ window.AgendaModule = {
                           <p class="text-[11px] text-slate-400 dark:text-slate-400 font-medium">${dataFmt}</p>
                         </div>
                       </div>
-                      ${window.UI.renderBadge(item.status)}
+                      <div class="flex flex-col items-end gap-1">
+                        ${window.UI.renderBadge(item.status)}
+                        ${item.visibilidade === 'interno' ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-200" title="Evento interno: não aparece para visitantes"><i data-lucide="lock" class="w-3 h-3"></i>Interno</span>` : ''}
+                      </div>
                     </div>
 
                     <h3 class="text-sm font-bold text-slate-900 dark:text-white line-clamp-2 mt-2">
@@ -187,6 +207,16 @@ window.AgendaModule = {
                         <i data-lucide="map-pin" class="w-4 h-4 text-slate-400 dark:text-slate-400 shrink-0"></i>
                         <span class="truncate">Espaço: <strong class="text-slate-700 dark:text-slate-200 font-medium">${window.UI.escapeHtml(item.local)}</strong></span>
                       </div>
+                      ${item.setor_nome ? `
+                      <div class="flex items-center gap-2">
+                        <i data-lucide="building-2" class="w-4 h-4 text-slate-400 dark:text-slate-400 shrink-0"></i>
+                        <span class="truncate">Setor: <strong class="text-slate-700 dark:text-slate-200 font-medium">${window.UI.escapeHtml(item.setor_nome)}</strong></span>
+                      </div>` : ''}
+                      ${item.participantes ? `
+                      <div class="flex items-center gap-2">
+                        <i data-lucide="users" class="w-4 h-4 text-slate-400 dark:text-slate-400 shrink-0"></i>
+                        <span>Participantes estimados: <strong class="text-slate-700 dark:text-slate-200 font-medium">${Number(item.participantes)}</strong></span>
+                      </div>` : ''}
                       ${terminoFmt ? `
                       <div class="flex items-center gap-2">
                         <i data-lucide="clock" class="w-4 h-4 text-slate-400 dark:text-slate-400 shrink-0"></i>
@@ -272,7 +302,24 @@ window.AgendaModule = {
 
     if (item && item.data_fim) {
       defaultDateFim = formatToInputDate(item.data_fim);
+    } else if (!item) {
+      const fim = new Date();
+      fim.setHours(fim.getHours() + 2, 0, 0, 0);
+      defaultDateFim = formatToInputDate(fim);
     }
+
+    // Lista de espaços: documentados + já usados na agenda (sem repetir, ignorando caixa/espaços)
+    const normalizarEspaco = (v) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const espacos = [];
+    [...this.ESPACOS_PADRAO, ...this.items.map(i => i.local)].forEach(nome => {
+      const limpo = String(nome || '').trim().replace(/\s+/g, ' ');
+      if (limpo && !espacos.some(e => normalizarEspaco(e) === normalizarEspaco(limpo))) espacos.push(limpo);
+    });
+    const localAtual = item && item.local ? String(item.local).trim() : '';
+    const espacoSelecionado = localAtual ? (espacos.find(e => normalizarEspaco(e) === normalizarEspaco(localAtual)) || '') : '';
+    const usarOutro = !!localAtual && !espacoSelecionado;
+    const visibilidadeAtual = item && item.visibilidade === 'interno' ? 'interno' : 'publico';
+    const classeCampo = 'w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500';
 
     const modalContent = `
       <form id="form-evento" class="space-y-4">
@@ -289,17 +336,22 @@ window.AgendaModule = {
         </div>
 
         <div>
-          <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Local / Espaço do Evento *</label>
-          <input 
-            type="text" 
-            name="local" 
-            required 
+          <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Espaço do Evento *</label>
+          <select id="evento-espaco" name="espaco" required class="${classeCampo}">
+            <option value="">Selecione o espaço...</option>
+            ${espacos.map(e => `<option value="${window.UI.escapeHtml(e)}" ${espacoSelecionado === e ? 'selected' : ''}>${window.UI.escapeHtml(e)}</option>`).join('')}
+            <option value="__outro__" ${usarOutro ? 'selected' : ''}>Outro espaço (digitar)...</option>
+          </select>
+          <input
+            type="text"
+            id="evento-espaco-outro"
+            name="local_outro"
             minlength="3"
-            value="${window.UI.escapeHtml(item && item.local ? item.local : '')}" 
-            placeholder="Ex: Auditório Master, Laboratório Maker, Estúdio Audiovisual..." 
-            class="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+            value="${usarOutro ? window.UI.escapeHtml(localAtual) : ''}"
+            placeholder="Digite o nome do espaço (mínimo 3 caracteres)"
+            class="${classeCampo} mt-2 ${usarOutro ? '' : 'hidden'}"
           />
-          <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-1">Espaço físico ou sala reservada do HUB ES+ (mínimo 3 caracteres).</p>
+          <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-1">O sistema bloqueia reservas com horário sobreposto no mesmo espaço.</p>
         </div>
 
         <div>
@@ -325,10 +377,11 @@ window.AgendaModule = {
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Data e Horário de Término (Opcional)</label>
-            <input 
-              type="datetime-local" 
-              name="data_fim" 
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Data e Horário de Término *</label>
+            <input
+              type="datetime-local"
+              name="data_fim"
+              required
               value="${defaultDateFim}" 
               class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
             />
@@ -365,6 +418,27 @@ window.AgendaModule = {
             </select>
           </div>
         </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Participantes (estimativa)</label>
+            <input type="number" name="participantes" min="0" step="1" value="${item && item.participantes != null ? Number(item.participantes) : ''}" placeholder="Ex: 80" class="${classeCampo}" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Setor Responsável</label>
+            <select name="setor_id" class="${classeCampo}">
+              <option value="">Não informado</option>
+              ${(this.setores || []).map(st => `<option value="${st.id}" ${item && Number(item.setor_id) === Number(st.id) ? 'selected' : ''}>${window.UI.escapeHtml(st.nome)}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Visibilidade *</label>
+            <select name="visibilidade" required class="${classeCampo}">
+              <option value="publico" ${visibilidadeAtual === 'publico' ? 'selected' : ''}>Público (visitantes veem)</option>
+              <option value="interno" ${visibilidadeAtual === 'interno' ? 'selected' : ''}>Interno (somente equipe)</option>
+            </select>
+          </div>
+        </div>
       </form>
     `;
 
@@ -379,7 +453,11 @@ window.AgendaModule = {
 
         const formData = new FormData(form);
         const titulo = (formData.get('titulo') || '').trim();
-        const local = (formData.get('local') || '').trim();
+        const espacoEscolhido = formData.get('espaco') || '';
+        const local = (espacoEscolhido === '__outro__' ? (formData.get('local_outro') || '') : espacoEscolhido).trim();
+        const participantesRaw = String(formData.get('participantes') || '').trim();
+        const setorId = formData.get('setor_id') || null;
+        const visibilidade = formData.get('visibilidade') === 'interno' ? 'interno' : 'publico';
         const descricao = (formData.get('descricao') || '').trim();
         const data = formData.get('data');
         const dataFim = formData.get('data_fim') || null;
@@ -405,12 +483,22 @@ window.AgendaModule = {
           return false;
         }
 
-        if (dataFim && new Date(dataFim) < new Date(data)) {
+        if (!dataFim) {
+          window.UI.toast({ title: 'Campo obrigatório', message: 'Informe a data e o horário de término.', type: 'warning' });
+          return false;
+        }
+
+        if (new Date(dataFim) <= new Date(data)) {
           window.UI.toast({
             title: 'Data inválida',
-            message: 'A data/horário de término não pode ser anterior ao início.',
+            message: 'O término do evento deve ser posterior ao início.',
             type: 'warning'
           });
+          return false;
+        }
+
+        if (participantesRaw && !/^\d+$/.test(participantesRaw)) {
+          window.UI.toast({ title: 'Participantes inválido', message: 'Informe um número inteiro de participantes.', type: 'warning' });
           return false;
         }
 
@@ -419,9 +507,12 @@ window.AgendaModule = {
           local,
           descricao: descricao || null,
           data,
-          data_fim: dataFim || null,
+          data_fim: dataFim,
           responsavel_id: responsavelId,
-          status
+          status,
+          participantes: participantesRaw ? Number(participantesRaw) : null,
+          setor_id: setorId ? Number(setorId) : null,
+          visibilidade
         };
 
         try {
@@ -437,15 +528,27 @@ window.AgendaModule = {
           return true;
         } catch (err) {
           console.error('Erro ao salvar evento:', err);
+          const conflito = /^Conflito de agenda/i.test(err?.message || '');
           window.UI.toast({
-            title: 'Erro ao salvar',
+            title: conflito ? 'Espaço já reservado' : 'Erro ao salvar',
             message: err.message || 'Falha ao salvar o evento na agenda.',
-            type: 'error'
+            type: conflito ? 'warning' : 'error'
           });
           return false;
         }
       }
     });
+
+    // "Outro espaço" libera o campo de texto livre
+    const selEspaco = document.getElementById('evento-espaco');
+    const inputOutro = document.getElementById('evento-espaco-outro');
+    selEspaco?.addEventListener('change', () => {
+      const outro = selEspaco.value === '__outro__';
+      inputOutro?.classList.toggle('hidden', !outro);
+      if (inputOutro) inputOutro.required = outro;
+      if (outro) inputOutro?.focus();
+    });
+    if (inputOutro && selEspaco?.value === '__outro__') inputOutro.required = true;
 
     if (window.lucide) {
       window.lucide.createIcons();

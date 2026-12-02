@@ -1161,17 +1161,18 @@ window.OcorrenciasModule = {
         </p>
         <div>
           <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Novo Nível</label>
-          <select id="modal-sel-escalonar" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold">
+          <select id="modal-sel-escalonar" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 px-3 py-2 text-xs font-semibold">
             <option value="N1" ${nivelAtual === 'N1' ? 'selected' : ''}>N1 • Helpdesk / Atendimento Básico</option>
             <option value="N2" ${nivelAtual === 'N2' ? 'selected' : ''}>N2 • Hardware / Redes / Manutenção</option>
             <option value="N3" ${nivelAtual === 'N3' ? 'selected' : ''}>N3 • Servidores / Infraestrutura Crítica</option>
           </select>
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Parecer de Escalonamento</label>
-          <textarea id="modal-motivo-escalonar" rows="3"
-            class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
-            placeholder="Descreva o motivo da transferência e informações de diagnóstico..."></textarea>
+          <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Parecer Técnico do Escalonamento *</label>
+          <textarea id="modal-motivo-escalonar" rows="3" required minlength="10"
+            class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 px-3 py-2 text-xs"
+            placeholder="Descreva o diagnóstico realizado e o motivo da transferência (obrigatório)..."></textarea>
+          <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-1">Obrigatório: mínimo de 10 caracteres. O parecer fica registrado no histórico do chamado.</p>
         </div>
       </div>
     `;
@@ -1184,8 +1185,8 @@ window.OcorrenciasModule = {
       onSave: async () => {
         const nivel = document.getElementById('modal-sel-escalonar')?.value;
         const motivo = document.getElementById('modal-motivo-escalonar')?.value?.trim();
-        if (!motivo) {
-          if (window.UI?.toast) window.UI.toast({ title: 'Aviso', message: 'Informe o parecer de escalonamento.', type: 'warning' });
+        if (!motivo || motivo.length < 10) {
+          if (window.UI?.toast) window.UI.toast({ title: 'Parecer obrigatório', message: 'Descreva o parecer técnico do escalonamento (mínimo 10 caracteres).', type: 'warning' });
           return false;
         }
 

@@ -119,39 +119,100 @@ router.get('/:id/download', requirePermission('documentos.baixar'), async (req, 
   }
 });
 
+// Tipos de documento com numeração oficial (chave -> prefixo usado no título)
+const TIPOS_NUMERACAO_DOCUMENTO = { carta_anuencia: 'Carta de Anuência' };
+
+// POST /api/v1/documentos/numeracao
+// Reserva o próximo número oficial (sequencial por tipo e ano, sem repetição). Ex.: 2026/552
+router.post('/numeracao', requireAnyPermission('documentos.visualizar', 'documentos.enviar', 'documentos.criar'), async (req, res) => {
+  const tipo = String(req.body?.tipo || 'carta_anuencia').trim().toLowerCase();
+  const prefixo = TIPOS_NUMERACAO_DOCUMENTO[tipo];
+  if (!prefixo) return res.status(422).json({ success: false, message: 'Tipo de documento sem numeração oficial.' });
+  const ano = new Date().getFullYear();
+  let conn;
+  try {
+    conn = await getPool().getConnection();
+    const [existente] = await conn.query(`SELECT ultimo_numero FROM documentos_numeracao WHERE tipo = ? AND ano = ? LIMIT 1`, [tipo, ano]);
+    if (!existente.length) {
+      // Primeira emissão do ano: continua a partir do maior número já usado (evita colidir com cartas antigas)
+      const [antigos] = await conn.query(
+        `SELECT titulo, numero_ato FROM documentos WHERE numero_ato LIKE ? OR titulo LIKE ?`,
+        [`${ano}/%`, `${prefixo} Nº ${ano}/%`]
+      );
+      let maior = 0;
+      for (const d of antigos) {
+        const m = String(d.numero_ato || d.titulo || '').match(new RegExp(`${ano}/(\\d+)`));
+        if (m) maior = Math.max(maior, parseInt(m[1], 10) || 0);
+      }
+      await conn.query(`INSERT IGNORE INTO documentos_numeracao (tipo, ano, ultimo_numero) VALUES (?, ?, ?)`, [tipo, ano, maior]);
+    }
+    // Incremento atômico: LAST_INSERT_ID(expr) devolve o valor gravado nesta mesma conexão
+    await conn.query(
+      `UPDATE documentos_numeracao SET ultimo_numero = LAST_INSERT_ID(ultimo_numero + 1), updated_at = NOW() WHERE tipo = ? AND ano = ?`,
+      [tipo, ano]
+    );
+    const [[{ n }]] = await conn.query(`SELECT LAST_INSERT_ID() AS n`);
+    const numero = `${ano}/${String(n).padStart(3, '0')}`;
+    await registrarAuditoria({
+      usuario_id: req.usuario.id, acao: 'RESERVAR_NUMERO_DOCUMENTO', entidade: 'documentos', entidade_id: null,
+      descricao: `Número ${numero} reservado para ${prefixo}.`, ip: getClientIp(req), user_agent: req.headers['user-agent']
+    });
+    return res.status(201).json({ success: true, data: { numero, ano, sequencial: Number(n), tipo } });
+  } catch (err) {
+    console.error('[DOCUMENTOS] numeracao:', err.message);
+    return res.status(500).json({ success: false, message: 'Não foi possível reservar o número do documento.' });
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
 // POST /api/v1/documentos (upload e armazenamento de documento)
+// Atos numerados do Gerador (numero_ato) podem ser registrados sem arquivo e são idempotentes.
 router.post('/', requireAnyPermission('documentos.enviar', 'documentos.criar'), upload.single('arquivo'), async (req, res) => {
-  if (!req.file) {
+  const { titulo, descricao, setor_id } = req.body;
+  const numeroAto = req.body.numero_ato ? String(req.body.numero_ato).trim() : null;
+  if (!req.file && !numeroAto) {
     return res.status(422).json({ success: false, message: 'Arquivo do documento é obrigatório.', errors: { arquivo: 'Selecione um arquivo para upload.' } });
   }
-  const { titulo, descricao, setor_id } = req.body;
   if (!titulo || titulo.trim().length < 3) {
     if (req.file) fs.unlinkSync(req.file.path);
     return res.status(422).json({ success: false, message: 'Título inválido.', errors: { titulo: 'O título do documento deve ter no mínimo 3 caracteres.' } });
   }
   try {
     const pool = getPool();
-    const ext = path.extname(req.file.originalname).toLowerCase();
-    const caminho = `/uploads/documentos/${req.file.filename}`;
+    if (numeroAto) {
+      const [jaArquivado] = await pool.query(`SELECT id FROM documentos WHERE numero_ato = ? AND deleted_at IS NULL LIMIT 1`, [numeroAto]);
+      if (jaArquivado.length) {
+        if (req.file) fs.unlinkSync(req.file.path);
+        return res.json({ success: true, message: `O documento nº ${numeroAto} já está arquivado no acervo.`, data: { id: jaArquivado[0].id, ja_arquivado: true } });
+      }
+    }
+    const nomeOriginal = req.file ? req.file.originalname : (req.body.nome_original || `${titulo.trim()}.pdf`);
+    const ext = path.extname(nomeOriginal).toLowerCase() || '.pdf';
+    const caminho = req.file ? `/uploads/documentos/${req.file.filename}` : null;
 
     const [result] = await pool.query(
-      `INSERT INTO documentos (titulo, descricao, setor_id, responsavel_id, nome_original, nome_armazenado, caminho, mime_type, tamanho, extensao, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ativo')`,
-      [titulo.trim(), descricao?.trim() || null, setor_id ? Number(setor_id) : null, req.usuario.id, req.file.originalname, req.file.filename, caminho, req.file.mimetype, req.file.size, ext]
+      `INSERT INTO documentos (titulo, descricao, setor_id, responsavel_id, nome_original, nome_armazenado, caminho, mime_type, tamanho, extensao, status, numero_ato)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ativo', ?)`,
+      [titulo.trim(), descricao?.trim() || null, setor_id ? Number(setor_id) : null, req.usuario.id, nomeOriginal,
+        req.file ? req.file.filename : null, caminho, req.file ? req.file.mimetype : (req.body.mime_type || 'application/pdf'),
+        req.file ? req.file.size : 0, ext, numeroAto]
     );
     await registrarAuditoria({
       usuario_id: req.usuario.id,
       acao: 'ENVIAR_DOCUMENTO',
       entidade: 'documentos',
       entidade_id: result.insertId,
-      descricao: `Documento oficial "${titulo.trim()}" armazenado com sucesso (${req.file.originalname}, ${(req.file.size / 1024).toFixed(1)} KB).`,
+      descricao: req.file
+        ? `Documento oficial "${titulo.trim()}" armazenado com sucesso (${req.file.originalname}, ${(req.file.size / 1024).toFixed(1)} KB).`
+        : `Ato oficial nº ${numeroAto} ("${titulo.trim()}") registrado no acervo.`,
       ip: getClientIp(req),
       user_agent: req.headers['user-agent']
     });
     return res.status(201).json({
       success: true,
       message: 'Documento armazenado com sucesso no repositório.',
-      data: { id: result.insertId, caminho, tamanho: req.file.size, nome_original: req.file.originalname }
+      data: { id: result.insertId, caminho, tamanho: req.file ? req.file.size : 0, nome_original: nomeOriginal }
     });
   } catch (err) {
     if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);

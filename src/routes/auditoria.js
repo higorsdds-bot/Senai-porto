@@ -92,6 +92,37 @@ async function anexarPermissoesAdicionais(pool, rows) {
 // Exige autenticação básica
 router.use(authMiddleware);
 
+// Perfis que só ADMIN/ADMINISTRADOR podem conceder ao aprovar um cadastro
+const PERFIS_NIVEL_SUPERIOR = ['ADMIN', 'ADMIN_GERAL', 'ADMINISTRADOR'];
+const LIMITE_EXPORTACAO_AUDITORIA = 5000;
+
+// Aprovador sem perfil administrativo (ex.: GESTOR_RH com usuarios.aprovar): só atua em cadastros pendentes
+// e não concede perfis de nível superior. Retorna a resposta 403 já enviada ou null.
+function negarAprovadorRestrito(req, res, alvo, perfilDestino) {
+  if (!req.aprovadorRestrito) return null;
+  if (alvo && !['PENDENTE', 'AGUARDANDO_ATIVACAO'].includes(String(alvo.status || '').toUpperCase())) {
+    return res.status(403).json({ success: false, message: 'Seu perfil só pode atuar em solicitações de cadastro pendentes.' });
+  }
+  const perfis = [perfilDestino, alvo?.perfil].filter(Boolean).map(p => String(p).toUpperCase());
+  if (perfis.some(p => PERFIS_NIVEL_SUPERIOR.includes(p))) {
+    return res.status(403).json({ success: false, message: 'Somente ADMIN ou ADMINISTRADOR podem aprovar contas dos perfis ADMIN e ADMINISTRADOR.' });
+  }
+  return null;
+}
+
+function filtrosAuditoria(query) {
+  const { usuario_id, acao, entidade, data_inicio, data_fim, q } = query;
+  const conds = ['1=1'];
+  const params = [];
+  if (usuario_id) { conds.push('a.usuario_id = ?'); params.push(usuario_id); }
+  if (acao) { conds.push('a.acao LIKE ?'); params.push(`%${acao}%`); }
+  if (entidade) { conds.push('a.entidade = ?'); params.push(entidade); }
+  if (data_inicio) { conds.push('DATE(a.created_at) >= ?'); params.push(data_inicio); }
+  if (data_fim) { conds.push('DATE(a.created_at) <= ?'); params.push(data_fim); }
+  if (q) { conds.push('(a.descricao LIKE ? OR a.acao LIKE ? OR u.nome LIKE ?)'); params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+  return { where: conds.join(' AND '), params };
+}
+
 /**
  * Middleware estrito: consulta o perfil do usuário DIRETAMENTE no banco de dados.
  * Garante que usuários com perfil ADMIN/ADMINISTRADOR ou com permissão geral de auditoria acessem.
@@ -114,8 +145,16 @@ async function requireAdminDirect(req, res, next) {
 
     const isAdmin = ['ADMIN', 'ADMINGERAL', 'ADMINISTRADOR'].includes(perfilNorm);
     const podeAuditoria = isAdmin || await hasPermission(usuario, 'auditoria.visualizar');
+    // Fila de aprovação de cadastros: liberada também a quem tem só usuarios.aprovar (ex.: GESTOR_RH),
+    // sem acesso aos logs nem às demais abas do painel
+    const rota = req.path;
+    const rotaFilaAprovacao = (req.method === 'GET' && rota === '/solicitacoes-pendentes')
+      || (req.method === 'PUT' && /^\/solicitacoes\/\d+$/.test(rota))
+      || (req.method === 'POST' && /^\/solicitacoes\/\d+\/(aprovar|rejeitar)$/.test(rota))
+      || (req.method === 'POST' && /^\/usuarios\/\d+\/reenviar-ativacao$/.test(rota));
+    req.aprovadorRestrito = !isAdmin;
 
-    if (!podeAuditoria) {
+    if (!podeAuditoria && !(rotaFilaAprovacao && await hasPermission(usuario, 'usuarios.aprovar'))) {
       return res.status(403).json({
         success: false,
         message: 'Acesso restrito. Este módulo requer perfil de Administrador ou permissão de auditoria.'
@@ -280,7 +319,7 @@ router.post('/solicitacoes/:id/aprovar', requirePermission('usuarios.aprovar'), 
   try {
     const pool = getPool();
     const [user] = await pool.query(
-      `SELECT id, nome, email, setor_id, status FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
+      `SELECT id, nome, email, perfil, setor_id, status FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
       [id]
     );
 
@@ -289,6 +328,10 @@ router.post('/solicitacoes/:id/aprovar', requirePermission('usuarios.aprovar'), 
     }
 
     const perfilFinal = perfil && PERFIS_PERMITIDOS.includes(perfil) ? perfil : 'OPERADOR';
+    if (negarAprovadorRestrito(req, res, user[0], perfilFinal)) return;
+    if (req.aprovadorRestrito && Array.isArray(permissoes_adicionais) && permissoes_adicionais.length) {
+      return res.status(403).json({ success: false, message: 'Seu perfil não pode conceder permissões adicionais. Solicite à administração.' });
+    }
 
     if (ehAdminGeral(perfilFinal) && !ehAdminGeral(req.usuario.perfil)) {
       return res.status(403).json({
@@ -336,7 +379,7 @@ router.post('/solicitacoes/:id/aprovar', requirePermission('usuarios.aprovar'), 
     await pool.query(sql, params);
 
     // Grava permissões granulares adicionais
-    if (permissoes_adicionais !== undefined) {
+    if (permissoes_adicionais !== undefined && !req.aprovadorRestrito) {
       await syncPermissoesExtrasUsuario(pool, id, permissoes_adicionais);
     }
 
@@ -433,6 +476,10 @@ router.put('/solicitacoes/:id', requirePermission('usuarios.aprovar'), async (re
     }
 
     const perfilFinal = perfil && PERFIS_PERMITIDOS.includes(perfil) ? perfil : user[0].perfil;
+    if (negarAprovadorRestrito(req, res, user[0], perfilFinal)) return;
+    if (req.aprovadorRestrito && Array.isArray(permissoes_adicionais) && permissoes_adicionais.length) {
+      return res.status(403).json({ success: false, message: 'Seu perfil não pode conceder permissões adicionais. Solicite à administração.' });
+    }
 
     if ((ehAdminGeral(user[0].perfil) || ehAdminGeral(perfilFinal)) && !ehAdminGeral(req.usuario.perfil)) {
       return res.status(403).json({
@@ -477,7 +524,7 @@ router.put('/solicitacoes/:id', requirePermission('usuarios.aprovar'), async (re
     await pool.query(sql, params);
 
     // Atualiza permissões granulares adicionais
-    if (permissoes_adicionais !== undefined) {
+    if (permissoes_adicionais !== undefined && !req.aprovadorRestrito) {
       await syncPermissoesExtrasUsuario(pool, id, permissoes_adicionais);
     }
 
@@ -520,6 +567,7 @@ router.post('/solicitacoes/:id/rejeitar', requirePermission('usuarios.aprovar'),
     if (!user.length) {
       return res.status(404).json({ success: false, message: 'Usuário não encontrado.' });
     }
+    if (negarAprovadorRestrito(req, res, user[0], null)) return;
 
     if (ehAdminGeral(user[0].perfil) && !ehAdminGeral(req.usuario.perfil)) {
       return res.status(403).json({
@@ -593,6 +641,7 @@ router.post('/usuarios/:id/reenviar-ativacao', requirePermission('usuarios.aprov
     }
 
     const user = rows[0];
+    if (negarAprovadorRestrito(req, res, user, null)) return;
 
     if (user.status === 'ATIVO') {
       return res.status(400).json({
@@ -676,21 +725,10 @@ router.post('/usuarios/:id/reenviar-ativacao', requirePermission('usuarios.aprov
 router.get('/', async (req, res) => {
   try {
     const pool = getPool();
-    const { usuario_id, acao, entidade, data_inicio, data_fim, q } = req.query;
     let page = Math.max(parseInt(req.query.page) || 1, 1);
     let limit = Math.min(parseInt(req.query.limit) || 50, 200);
     let offset = (page - 1) * limit;
-
-    let conds = ['1=1'];
-    let params = [];
-    if (usuario_id) { conds.push('a.usuario_id = ?'); params.push(usuario_id); }
-    if (acao) { conds.push('a.acao LIKE ?'); params.push(`%${acao}%`); }
-    if (entidade) { conds.push('a.entidade = ?'); params.push(entidade); }
-    if (data_inicio) { conds.push('DATE(a.created_at) >= ?'); params.push(data_inicio); }
-    if (data_fim) { conds.push('DATE(a.created_at) <= ?'); params.push(data_fim); }
-    if (q) { conds.push('(a.descricao LIKE ? OR a.acao LIKE ? OR u.nome LIKE ?)'); params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
-
-    const where = conds.join(' AND ');
+    const { where, params } = filtrosAuditoria(req.query);
 
     const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total FROM auditoria a LEFT JOIN usuarios u ON u.id = a.usuario_id WHERE ${where}`, params);
     const [rows] = await pool.query(
@@ -712,6 +750,32 @@ router.get('/', async (req, res) => {
   } catch (err) {
     console.error('[AUDITORIA] GET:', err.message);
     return res.status(500).json({ success: false, message: 'Erro ao carregar auditoria.' });
+  }
+});
+
+// ─── GET /api/v1/auditoria/exportar ──────────────────────────────────────────
+// Registros da trilha (mesmos filtros da listagem) para exportação CSV no navegador
+router.get('/exportar', requirePermission('auditoria.exportar'), async (req, res) => {
+  try {
+    const pool = getPool();
+    const { where, params } = filtrosAuditoria(req.query);
+    const [rows] = await pool.query(
+      `SELECT a.id, a.created_at, a.acao, a.entidade, a.entidade_id, a.descricao, a.ip,
+              a.usuario_id, u.nome AS usuario_nome, u.email AS usuario_email
+       FROM auditoria a LEFT JOIN usuarios u ON u.id = a.usuario_id
+       WHERE ${where}
+       ORDER BY a.created_at DESC, a.id DESC
+       LIMIT ${LIMITE_EXPORTACAO_AUDITORIA}`,
+      params
+    );
+    await registrarAuditoria({
+      usuario_id: req.usuario.id, acao: 'EXPORTAR_AUDITORIA', entidade: 'auditoria', entidade_id: null,
+      descricao: `Exportação CSV da trilha de auditoria (${rows.length} registros).`, ip: getClientIp(req), user_agent: req.headers['user-agent']
+    });
+    return res.json({ success: true, data: rows, meta: { total: rows.length, limite: LIMITE_EXPORTACAO_AUDITORIA } });
+  } catch (err) {
+    console.error('[AUDITORIA] exportar:', err.message);
+    return res.status(500).json({ success: false, message: 'Erro ao exportar a trilha de auditoria.' });
   }
 });
 

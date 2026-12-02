@@ -300,6 +300,24 @@ class ApiService {
     return this.cachedGet(CONFIG.ENDPOINTS.SETORES, 30000);
   }
 
+  async createSetor(data) {
+    const res = await this.request(CONFIG.ENDPOINTS.SETORES, { method: 'POST', body: JSON.stringify(data) });
+    this.clearCache(CONFIG.ENDPOINTS.SETORES);
+    return res;
+  }
+
+  async updateSetor(id, data) {
+    const res = await this.request(`${CONFIG.ENDPOINTS.SETORES}/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+    this.clearCache(CONFIG.ENDPOINTS.SETORES);
+    return res;
+  }
+
+  async deleteSetor(id) {
+    const res = await this.request(`${CONFIG.ENDPOINTS.SETORES}/${id}`, { method: 'DELETE' });
+    this.clearCache(CONFIG.ENDPOINTS.SETORES);
+    return res;
+  }
+
   // =========================================================================
   // COMPRAS
   // =========================================================================
@@ -307,12 +325,19 @@ class ApiService {
     return this.request(CONFIG.ENDPOINTS.COMPRAS, { method: 'GET' });
   }
 
+  // Aceita JSON ou FormData (anexo da proposta no campo "proposta")
   async createCompra(data) {
-    return this.request(CONFIG.ENDPOINTS.COMPRAS, { method: 'POST', body: JSON.stringify(data) });
+    const isFormData = (typeof FormData !== 'undefined') && (data instanceof FormData);
+    return this.request(CONFIG.ENDPOINTS.COMPRAS, { method: 'POST', body: isFormData ? data : JSON.stringify(data) });
   }
 
   async updateCompra(id, data) {
-    return this.request(`${CONFIG.ENDPOINTS.COMPRAS}/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+    const isFormData = (typeof FormData !== 'undefined') && (data instanceof FormData);
+    return this.request(`${CONFIG.ENDPOINTS.COMPRAS}/${id}`, { method: 'PUT', body: isFormData ? data : JSON.stringify(data) });
+  }
+
+  async downloadPropostaCompra(id, nomePadrao = 'proposta.pdf') {
+    return this._baixarArquivoAutenticado(`${CONFIG.ENDPOINTS.COMPRAS}/${id}/proposta`, nomePadrao, 'Falha ao baixar a proposta.');
   }
 
   async updateStatusCompra(id, status) {
@@ -322,8 +347,9 @@ class ApiService {
     });
   }
 
-  async registrarEntradaCompra(id) {
-    return this.request(`${CONFIG.ENDPOINTS.COMPRAS}/${id}/entrada`, { method: 'PATCH' });
+  // dados: { destino_estoque: 'vincular' | 'criar' | 'nenhum', insumo_id?, novo_insumo_nome?, novo_insumo_unidade?, novo_insumo_estoque_minimo? }
+  async registrarEntradaCompra(id, dados = { destino_estoque: 'nenhum' }) {
+    return this.request(`${CONFIG.ENDPOINTS.COMPRAS}/${id}/entrada`, { method: 'PATCH', body: JSON.stringify(dados) });
   }
 
   async deleteCompra(id) {
@@ -418,9 +444,19 @@ class ApiService {
     return this.request(`${CONFIG.ENDPOINTS.DOCUMENTOS}/${id}`, { method: 'DELETE' });
   }
 
+  // Reserva o próximo número oficial do documento (sequencial por ano, sem repetição)
+  async reservarNumeroDocumento(tipo = 'carta_anuencia') {
+    return this.request(`${CONFIG.ENDPOINTS.DOCUMENTOS}/numeracao`, { method: 'POST', body: JSON.stringify({ tipo }) });
+  }
+
   async downloadDocumento(id, nomePadrao = 'documento.pdf') {
+    return this._baixarArquivoAutenticado(`${CONFIG.ENDPOINTS.DOCUMENTOS}/${id}/download`, nomePadrao, 'Falha ao baixar documento.');
+  }
+
+  // Download de arquivo protegido (envia o token e salva o blob com o nome do Content-Disposition)
+  async _baixarArquivoAutenticado(caminho, nomePadrao, mensagemErro) {
     const token = this.getToken();
-    const endpoint = `${this.baseUrl}${CONFIG.ENDPOINTS.DOCUMENTOS}/${id}/download`;
+    const endpoint = `${this.baseUrl}${caminho}`;
 
     const res = await fetch(endpoint, {
       method: 'GET',
@@ -432,7 +468,7 @@ class ApiService {
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.message || 'Falha ao baixar documento.');
+      throw new Error(err.message || mensagemErro || 'Falha ao baixar arquivo.');
     }
 
     const blob = await res.blob();
@@ -649,10 +685,11 @@ class ApiService {
     return this.request(`${CONFIG.ENDPOINTS.LIMPEZA}/${id}`, { method: 'PUT', body: JSON.stringify(data) });
   }
 
-  async updateLimpezaStatus(id, status) {
+  // extras opcionais da vistoria: { checklist: { recolhimento_lixo: true, ... }, observacoes }
+  async updateLimpezaStatus(id, status, extras = {}) {
     return this.request(`${CONFIG.ENDPOINTS.LIMPEZA}/${id}/status`, {
       method: 'PATCH',
-      body: JSON.stringify({ status })
+      body: JSON.stringify({ status, ...extras })
     });
   }
 
@@ -675,6 +712,14 @@ class ApiService {
     if (filtros.limit) params.set('limit', filtros.limit);
     const qs = params.toString() ? `?${params.toString()}` : '';
     return this.request(`${CONFIG.ENDPOINTS.AUDITORIA}${qs}`, { method: 'GET' });
+  }
+
+  // Registros da trilha de auditoria para exportação CSV (requer auditoria.exportar)
+  async exportarAuditoria(filtros = {}) {
+    const params = new URLSearchParams();
+    ['usuario_id', 'acao', 'entidade', 'data_inicio', 'data_fim', 'q'].forEach(k => { if (filtros[k]) params.set(k, filtros[k]); });
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return this.request(`${CONFIG.ENDPOINTS.AUDITORIA}/exportar${qs}`, { method: 'GET' });
   }
 
   async getAuditoriaUsuariosOnline() {

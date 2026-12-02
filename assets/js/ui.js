@@ -280,6 +280,13 @@ class UIManager {
         dotClass = 'bg-amber-500';
         break;
 
+      // Cotação de compras (aguardando propostas de fornecedores)
+      case 'em_cotacao':
+        label = 'Em Cotação';
+        colorClasses = 'bg-violet-50 text-violet-700 border-violet-200/80 dark:bg-violet-950/40 dark:text-violet-300 dark:border-violet-800/80';
+        dotClass = 'bg-violet-500';
+        break;
+
       // Aprovações
       case 'aprovado':
         label = 'Aprovado';

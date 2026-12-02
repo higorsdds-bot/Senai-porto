@@ -95,6 +95,8 @@ CREATE TABLE IF NOT EXISTS limpeza (
   descricao      TEXT NULL,
   status         ENUM('pendente','em_execucao','concluido') NOT NULL DEFAULT 'pendente',
   data_prevista  DATETIME NULL,
+  checklist      TEXT NULL,          -- JSON da vistoria: recolhimento_lixo, higienizacao_pisos, reposicao_sabonete, reposicao_papel
+  observacoes    TEXT NULL,
   deleted_at     DATETIME NULL,
   created_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at     DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -112,8 +114,15 @@ CREATE TABLE IF NOT EXISTS compras (
   descricao      TEXT NULL,
   quantidade     INT NOT NULL DEFAULT 1,
   valor_estimado DECIMAL(15,2) NULL,
-  status         ENUM('pendente','aprovado','entregue','cancelado') NOT NULL DEFAULT 'pendente',
+  status         ENUM('pendente','aprovado','entregue','cancelado','em_cotacao') NOT NULL DEFAULT 'pendente',
   justificativa  TEXT NULL,
+  fornecedor     VARCHAR(255) NULL,
+  prazo_entrega  DATE NULL,
+  proposta_url   VARCHAR(1000) NULL,
+  proposta_nome  VARCHAR(255) NULL,
+  insumo_id      BIGINT NULL,        -- insumo que recebeu a entrada do pedido (NULL = sem movimentação de estoque)
+  recebido_por   BIGINT NULL,
+  recebido_em    DATETIME NULL,
   deleted_at     DATETIME NULL,
   created_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at     DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -155,6 +164,7 @@ CREATE TABLE IF NOT EXISTS documentos (
   tamanho          BIGINT NULL,
   extensao         VARCHAR(20) NULL,
   status           ENUM('ativo','arquivado') NOT NULL DEFAULT 'ativo',
+  numero_ato       VARCHAR(30) NULL,  -- número oficial do ato gerado (ex.: 2026/552); garante arquivamento único
   deleted_at       DATETIME NULL,
   created_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at       DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -195,6 +205,9 @@ CREATE TABLE IF NOT EXISTS eventos (
   data           DATETIME NOT NULL,
   data_fim       DATETIME NULL,
   status         ENUM('agendado','em_andamento','concluido','cancelado') NOT NULL DEFAULT 'agendado',
+  participantes  INT NULL,           -- número estimado de participantes
+  setor_id       BIGINT NULL,
+  visibilidade   VARCHAR(10) NOT NULL DEFAULT 'publico', -- publico (visitantes veem) | interno
   deleted_at     DATETIME NULL,
   created_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at     DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -291,6 +304,19 @@ CREATE TABLE IF NOT EXISTS advertencias (
     user_agent  TEXT NULL,
     created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================
+-- TABELA: documentos_numeracao
+-- Numeração oficial sequencial por tipo de documento e ano (ex.: Carta de Anuência 2026/552)
+-- Bases existentes: node src/database/migrate-agenda-compras-limpeza-documentos.js (incluída em npm run migrate)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS documentos_numeracao (
+  tipo          VARCHAR(50) NOT NULL,
+  ano           INT NOT NULL,
+  ultimo_numero INT NOT NULL DEFAULT 0,
+  updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (tipo, ano)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================
 -- TABELA: tokens_ativacao

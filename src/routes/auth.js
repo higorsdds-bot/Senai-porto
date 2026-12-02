@@ -691,32 +691,6 @@ router.get('/verificar-token-ativacao', async (req, res) => {
     );
 
     if (!rows.length) {
-      const { USUARIOS_TESTE_POR_CARGO } = require('../database/seed');
-      const emailNorm = typeof email === 'string' ? email.toLowerCase().trim() : '';
-      const contaTeste = (USUARIOS_TESTE_POR_CARGO || []).find(c => c.email.toLowerCase() === emailNorm);
-      const senhaEsperada = contaTeste ? (contaTeste.isDefaultAdmin ? (process.env.ADMIN_DEFAULT_PASSWORD || 'Admin@Secult2026!') : (process.env.TEST_CARGO_PASSWORD || 'Teste@2026!')) : null;
-      if (contaTeste && senha === senhaEsperada) {
-        const hash = await bcrypt.hash(senhaEsperada, 10);
-        const [setoresRows] = await pool.query('SELECT id, nome FROM setores WHERE deleted_at IS NULL');
-        const setorMatch = (setoresRows || []).find(s => s.nome === contaTeste.setor) || (setoresRows || [])[0];
-        const setorId = setorMatch ? setorMatch.id : null;
-        const [ins] = await pool.query(
-          `INSERT INTO usuarios (nome, email, senha, perfil, setor_id, status) VALUES (?, ?, ?, ?, ?, 'ATIVO')`,
-          [contaTeste.nome, emailNorm, hash, contaTeste.perfil, setorId]
-        );
-        rows.push({
-          id: ins.insertId,
-          nome: contaTeste.nome,
-          email: emailNorm,
-          senha: hash,
-          perfil: contaTeste.perfil,
-          setor_id: setorId,
-          status: 'ATIVO',
-          setor_nome: setorMatch ? setorMatch.nome : null
-        });
-      }
-    }
-    if (!rows.length) {
       return res.status(400).json({
         success: false,
         message: 'Link de ativação não encontrado ou inexistente.'
@@ -741,15 +715,9 @@ router.get('/verificar-token-ativacao', async (req, res) => {
       });
     }
 
-    // Verifica status da conta
-    if (item.status === 'ATIVO') {
-      return res.status(400).json({
-        success: false,
-        message: 'Esta conta já se encontra ativa. Você pode acessar o sistema diretamente pelo login.'
-      });
-    }
-
-    if (item.status === 'PENDENTE' || item.status === 'REJEITADO' || item.status === 'BLOQUEADO' || item.status === 'INATIVO') {
+    // Somente contas ATIVO (redefinição via "Esqueci minha senha") ou AGUARDANDO_ATIVACAO (primeiro acesso).
+    // PENDENTE, INATIVO, BLOQUEADO e REJEITADO continuam bloqueadas (paridade com a Function D1).
+    if (!['ATIVO', 'AGUARDANDO_ATIVACAO'].includes(item.status)) {
       return res.status(403).json({
         success: false,
         message: 'Esta conta não está autorizada para ativação.'
@@ -762,7 +730,8 @@ router.get('/verificar-token-ativacao', async (req, res) => {
         nome: item.nome,
         email: item.email,
         perfil: item.perfil,
-        setor_nome: item.setor_nome || 'Geral'
+        setor_nome: item.setor_nome || 'Geral',
+        redefinicao: item.status === 'ATIVO'
       }
     });
   } catch (err) {
@@ -885,32 +854,6 @@ router.post('/ativar-conta', async (req, res) => {
     );
 
     if (!rows.length) {
-      const { USUARIOS_TESTE_POR_CARGO } = require('../database/seed');
-      const emailNorm = typeof email === 'string' ? email.toLowerCase().trim() : '';
-      const contaTeste = (USUARIOS_TESTE_POR_CARGO || []).find(c => c.email.toLowerCase() === emailNorm);
-      const senhaEsperada = contaTeste ? (contaTeste.isDefaultAdmin ? (process.env.ADMIN_DEFAULT_PASSWORD || 'Admin@Secult2026!') : (process.env.TEST_CARGO_PASSWORD || 'Teste@2026!')) : null;
-      if (contaTeste && senha === senhaEsperada) {
-        const hash = await bcrypt.hash(senhaEsperada, 10);
-        const [setoresRows] = await pool.query('SELECT id, nome FROM setores WHERE deleted_at IS NULL');
-        const setorMatch = (setoresRows || []).find(s => s.nome === contaTeste.setor) || (setoresRows || [])[0];
-        const setorId = setorMatch ? setorMatch.id : null;
-        const [ins] = await pool.query(
-          `INSERT INTO usuarios (nome, email, senha, perfil, setor_id, status) VALUES (?, ?, ?, ?, ?, 'ATIVO')`,
-          [contaTeste.nome, emailNorm, hash, contaTeste.perfil, setorId]
-        );
-        rows.push({
-          id: ins.insertId,
-          nome: contaTeste.nome,
-          email: emailNorm,
-          senha: hash,
-          perfil: contaTeste.perfil,
-          setor_id: setorId,
-          status: 'ATIVO',
-          setor_nome: setorMatch ? setorMatch.nome : null
-        });
-      }
-    }
-    if (!rows.length) {
       return res.status(400).json({ success: false, message: 'Link de ativação inválido.' });
     }
 
@@ -932,12 +875,13 @@ router.post('/ativar-conta', async (req, res) => {
       });
     }
 
-    if (item.status === 'PENDENTE' || item.status === 'REJEITADO' || item.status === 'BLOQUEADO' || item.status === 'INATIVO') {
+    if (!['ATIVO', 'AGUARDANDO_ATIVACAO'].includes(item.status)) {
       return res.status(403).json({
         success: false,
         message: 'Esta conta está inativa ou rejeitada e não pode ser ativada.'
       });
     }
+    const ehRedefinicao = item.status === 'ATIVO';
 
     // Hashear a senha definitiva definida pelo próprio usuário
     const senhaHash = await bcrypt.hash(String(senha), 12);
@@ -972,17 +916,21 @@ router.post('/ativar-conta', async (req, res) => {
     // Registra na auditoria SEM registrar senhas ou tokens sensíveis
     await registrarAuditoria({
       usuario_id: item.usuario_id,
-      acao: 'ATIVACAO_CONTA',
+      acao: ehRedefinicao ? 'REDEFINIR_SENHA' : 'ATIVACAO_CONTA',
       entidade: 'usuarios',
       entidade_id: item.usuario_id,
-      descricao: `Conta ativada com sucesso pelo usuário "${item.nome}" (${item.email}) e senha definitiva definida via link seguro.`,
+      descricao: ehRedefinicao
+        ? `Senha redefinida pelo usuário "${item.nome}" (${item.email}) via link seguro de recuperação.`
+        : `Conta ativada com sucesso pelo usuário "${item.nome}" (${item.email}) e senha definitiva definida via link seguro.`,
       ip,
       user_agent: userAgent
     });
 
     return res.json({
       success: true,
-      message: 'Sua conta foi ativada com sucesso! Você já pode entrar no sistema com seu e-mail e nova senha.'
+      message: ehRedefinicao
+        ? 'Senha redefinida com sucesso! Você já pode entrar no sistema com seu e-mail e a nova senha.'
+        : 'Sua conta foi ativada com sucesso! Você já pode entrar no sistema com seu e-mail e nova senha.'
     });
   } catch (err) {
     console.error('[AUTH] Erro ao ativar conta:', err.message);
