@@ -23,7 +23,7 @@ const FALLBACK_ALL_PERMISSIONS = [
 
 const FALLBACK_PROFILE_PERMISSIONS = {
   ADMIN: FALLBACK_ALL_PERMISSIONS,
-  ADMINISTRADOR: FALLBACK_ALL_PERMISSIONS,
+  ADMINISTRADOR: FALLBACK_ALL_PERMISSIONS.filter(p => !['advertencias.homologar', 'advertencias.revogar'].includes(p)),
   GESTOR: [
     'dashboard.visualizar', 'indicadores.visualizar',
     'limpeza.visualizar', 'limpeza.criar', 'limpeza.editar',
@@ -44,7 +44,7 @@ const FALLBACK_PROFILE_PERMISSIONS = {
     'documentos.visualizar', 'documentos.enviar', 'documentos.criar', 'documentos.editar', 'documentos.baixar', 'documentos.arquivar',
     'usuarios.visualizar', 'usuarios.criar', 'usuarios.pre_cadastrar', 'usuarios.aprovar', 'usuarios.editar', 'usuarios.alterar_status', 'usuarios.bloquear',
     'setores.visualizar', 'setores.criar', 'setores.editar',
-    'advertencias.visualizar', 'advertencias.solicitar', 'advertencias.aplicar', 'advertencias.homologar', 'advertencias.revogar',
+    'advertencias.visualizar', 'advertencias.solicitar', 'advertencias.aplicar',
     'ocorrencias.visualizar', 'ocorrencias.criar',
     'rh.visualizar', 'rh.gerenciar'
   ],
@@ -319,7 +319,8 @@ class AuthManager {
     if (this.isVisitante()) {
       return chave === 'comunicados.visualizar' || chave === 'eventos.visualizar';
     }
-    if (this.isAdmin()) return true;
+    // Homologar/revogar advertências é decisão exclusiva do Administrador Geral (ADMIN)
+    if (this.isAdmin()) return !(this._normalizeProfile(this.getUsuario()?.perfil) === 'ADMINISTRADOR' && ['advertencias.homologar', 'advertencias.revogar'].includes(chave));
     if (this.permissoes.includes(chave)) return true;
     const u = this.getUsuario();
     const perfilNorm = this._normalizeProfile(u?.perfil);
@@ -596,6 +597,31 @@ class AuthManager {
     }
   }
 
+  // Nome de exibição do cargo (badge e perfil). Não altera o agrupamento de permissões de getStandardCargo().
+  getCargoLabel(perfil) {
+    if (!perfil) return 'Visitante';
+    const rotulos = {
+      ADMIN: 'Admin Geral',
+      ADMINISTRADOR: 'Administrador',
+      ADMINISTRACAO: 'Administração',
+      GESTOR: 'Gestor',
+      GESTOR_RH: 'Gestor de RH',
+      ANALISTA_RH: 'Analista de RH',
+      RH: 'Assistente de RH',
+      GESTOR_INFRA: 'Gestor de Infra & TI',
+      TECNICO_N3: 'Técnico N3',
+      TECNICO_N2: 'Técnico N2',
+      TECNICO_N1: 'Técnico N1',
+      TECNICO: 'Técnico de Suporte',
+      GESTOR_OPERADOR: 'Gestor de Operadores',
+      OPERADOR: 'Operador',
+      LIMPEZA: 'Limpeza',
+      VISITANTE: 'Visitante'
+    };
+    const p = this._normalizeProfile(perfil);
+    return rotulos[p] || this.getStandardCargo(perfil);
+  }
+
   getStandardCargo(perfil) {
     if (!perfil) return 'Visitante';
     const p = this._normalizeProfile(perfil);
@@ -652,7 +678,7 @@ class AuthManager {
       }
     });
 
-    const cargoPadronizado = this.getStandardCargo(u.perfil);
+    const cargoPadronizado = this.getCargoLabel(u.perfil);
     document.querySelectorAll('[data-usuario-perfil]').forEach(el => {
       el.textContent = cargoPadronizado;
     });

@@ -97,7 +97,8 @@ const MODULE_PERMISSIONS = {
     'equipamentos.criar',
     'equipamentos.editar'
   ],
-  auditoria: ['auditoria.visualizar'],
+  auditoria: ['auditoria.visualizar', 'usuarios.aprovar'],
+  setores: ['setores.visualizar', 'setores.criar', 'setores.editar'],
   advertencias: [
     'advertencias.visualizar',
     'advertencias.solicitar',
@@ -186,7 +187,7 @@ const ALL_SYSTEM_PERMISSIONS = [
 
 const FIXED_PROFILE_PERMISSIONS = {
   ADMIN: ALL_SYSTEM_PERMISSIONS,
-  ADMINISTRADOR: ALL_SYSTEM_PERMISSIONS,
+  ADMINISTRADOR: ALL_SYSTEM_PERMISSIONS.filter(p => !['advertencias.homologar', 'advertencias.revogar'].includes(p)),
   GESTOR: [
     'dashboard.visualizar',
     'indicadores.visualizar',
@@ -259,8 +260,6 @@ const FIXED_PROFILE_PERMISSIONS = {
     'advertencias.visualizar',
     'advertencias.solicitar',
     'advertencias.aplicar',
-    'advertencias.homologar',
-    'advertencias.revogar',
     'ocorrencias.visualizar',
     'ocorrencias.criar',
     'rh.visualizar',
@@ -503,6 +502,9 @@ const FIXED_PROFILE_PERMISSIONS = {
  * Expande permissões de ação para garantir que a permissão base de leitura (.visualizar)
  * do respectivo módulo também esteja ativa quando concedida via permissões adicionais.
  */
+// Decisões disciplinares reservadas ao Administrador Geral (ADMIN): homologar/aceitar, rejeitar e revogar advertências
+const PERMISSOES_EXCLUSIVAS_ADMIN_GERAL = ['advertencias.homologar', 'advertencias.revogar'];
+
 function expandImpliedPermissions(permSet) {
   const list = [...permSet];
   for (const chave of list) {
@@ -631,8 +633,9 @@ async function hasPermission(usuario, permissaoChave) {
   if (!usuario) return false;
   const perfil = normalizeProfile(usuario.perfil);
 
-  // ADMIN e ADMINISTRADOR possuem bypass irrestrito
-  if (['ADMIN', 'ADMINISTRADOR'].includes(perfil)) return true;
+  // ADMIN e ADMINISTRADOR possuem bypass, exceto as decisões exclusivas do Administrador Geral (Skill 9)
+  if (perfil === 'ADMIN') return true;
+  if (perfil === 'ADMINISTRADOR') return !PERMISSOES_EXCLUSIVAS_ADMIN_GERAL.includes(permissaoChave);
 
   const todas = await getPermissoesDoUsuario(usuario);
   return todas.includes(permissaoChave);
@@ -693,7 +696,8 @@ async function getPermissoesDoUsuario(usuario) {
       ...Object.values(perms).flatMap(s => [...s]),
       ...Object.values(FIXED_PROFILE_PERMISSIONS).flatMap(arr => arr)
     ];
-    return [...new Set(allKeys)];
+    const chaves = [...new Set(allKeys)];
+    return perfil === 'ADMIN' ? chaves : chaves.filter(p => !PERMISSOES_EXCLUSIVAS_ADMIN_GERAL.includes(p));
   }
 
   const combined = new Set();

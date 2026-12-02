@@ -793,7 +793,7 @@ class AppRouter {
       ? (partes[0][0] + partes[partes.length - 1][0]).toUpperCase()
       : (partes[0] ? partes[0].slice(0, 2).toUpperCase() : 'HB');
 
-    const cargoFormatado = window.Auth ? window.Auth.getStandardCargo(u.perfil) : (u.perfil || 'Usuário');
+    const cargoFormatado = window.Auth ? window.Auth.getCargoLabel(u.perfil) : (u.perfil || 'Usuário');
     const setorFormatado = u.setor_nome || 'Geral';
 
     let fotoTemporaria = u.foto_url || null;

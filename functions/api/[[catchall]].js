@@ -102,7 +102,8 @@ const MODULE_PERMISSIONS = {
   indicadores: ['indicadores.visualizar'],
   limpeza: ['limpeza.visualizar', 'limpeza.criar', 'limpeza.editar'],
   equipamentos: ['equipamentos.visualizar', 'equipamentos.criar', 'equipamentos.editar'],
-  auditoria: ['auditoria.visualizar'],
+  auditoria: ['auditoria.visualizar', 'usuarios.aprovar'],
+  setores: ['setores.visualizar', 'setores.criar', 'setores.editar'],
   advertencias: [
     'advertencias.visualizar',
     'advertencias.solicitar',
@@ -191,7 +192,7 @@ const ALL_SYSTEM_PERMISSIONS = [
 
 const FIXED_PROFILE_PERMISSIONS = {
   ADMIN: ALL_SYSTEM_PERMISSIONS,
-  ADMINISTRADOR: ALL_SYSTEM_PERMISSIONS,
+  ADMINISTRADOR: ALL_SYSTEM_PERMISSIONS.filter(p => !['advertencias.homologar', 'advertencias.revogar'].includes(p)),
   GESTOR: [
     'dashboard.visualizar',
     'indicadores.visualizar',
@@ -264,8 +265,6 @@ const FIXED_PROFILE_PERMISSIONS = {
     'advertencias.visualizar',
     'advertencias.solicitar',
     'advertencias.aplicar',
-    'advertencias.homologar',
-    'advertencias.revogar',
     'ocorrencias.visualizar',
     'ocorrencias.criar',
     'rh.visualizar',
@@ -598,6 +597,9 @@ const ROUTE_PERMISSIONS = [
   [['GET'], /^\/dashboard(\/stats)?$/, ['dashboard.visualizar']],
   [['GET'], /^\/dashboard\/indicadores$/, ['indicadores.visualizar']],
   [['POST'], /^\/setores$/, ['setores.criar']],
+  [['GET'], /^\/setores\/\d+$/, ['setores.visualizar', 'setores.criar', 'setores.editar']],
+  [['PUT'], /^\/setores\/\d+$/, ['setores.editar']],
+  [['DELETE'], /^\/setores\/\d+$/, ['setores.excluir']],
   [['GET'], /^\/usuarios\/permissoes-disponiveis$/, ['usuarios.visualizar']],
   [['GET'], /^\/usuarios\/pre-cadastros$/, ['usuarios.pre_cadastrar', 'usuarios.visualizar']],
   [['POST'], /^\/usuarios\/pre-cadastro$/, ['usuarios.pre_cadastrar', 'usuarios.criar']],
@@ -613,7 +615,7 @@ const ROUTE_PERMISSIONS = [
   [['PATCH', 'POST'], /^\/ocorrencias\/\d+\/escalonar$/, ['ocorrencias.escalonar', 'ocorrencias.editar']],
   [['PATCH'], /^\/ocorrencias\/\d+\/status$/, ['ocorrencias.editar', 'ocorrencias.atender', 'ocorrencias.fechar']],
   [['DELETE'], /^\/ocorrencias\/\d+$/, ['ocorrencias.excluir']],
-  [['GET'], /^\/compras(\/\d+)?$/, ['compras.visualizar', 'compras.visualizar_pedidos', 'compras.visualizar_proprias']],
+  [['GET'], /^\/compras(\/\d+(\/proposta)?)?$/, ['compras.visualizar', 'compras.visualizar_pedidos', 'compras.visualizar_proprias']],
   [['POST'], /^\/compras$/, ['compras.criar']],
   [['PATCH'], /^\/compras\/\d+\/status$/, ['compras.aprovar']],
   [['PATCH', 'POST'], /^\/compras\/\d+\/entrada$/, ['compras.receber']],
@@ -642,14 +644,19 @@ const ROUTE_PERMISSIONS = [
   [['DELETE'], /^\/limpeza\/\d+$/, ['limpeza.excluir']],
   [['GET'], /^\/documentos(\/\d+)?$/, ['documentos.visualizar']],
   [['GET'], /^\/documentos\/\d+\/download$/, ['documentos.baixar']],
+  [['POST'], /^\/documentos\/numeracao$/, ['documentos.visualizar', 'documentos.enviar', 'documentos.criar']],
   [['POST'], /^\/documentos$/, ['documentos.enviar', 'documentos.criar']],
+  [['GET'], /^\/auditoria\/exportar$/, ['auditoria.exportar']],
   [['PUT'], /^\/documentos\/\d+$/, ['documentos.enviar', 'documentos.criar', 'documentos.editar']],
   [['PATCH'], /^\/documentos\/\d+\/status$/, ['documentos.arquivar']],
   [['DELETE'], /^\/documentos\/\d+$/, ['documentos.excluir']],
   [['GET'], /^\/advertencias(\/\d+)?$/, ['advertencias.visualizar']],
   [['POST'], /^\/advertencias$/, ['advertencias.solicitar']],
   [['POST'], /^\/advertencias\/\d+\/(aceitar|aprovar|rejeitar|revogar)$/, ['advertencias.visualizar', 'advertencias.solicitar', 'advertencias.aplicar', 'advertencias.homologar']],
-  [['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], /^\/auditoria(\/.*)?$/, ['auditoria.visualizar']],
+  // Painel de auditoria: exige auditoria.visualizar, exceto a fila de aprovação de cadastros,
+  // liberada também para quem tem só usuarios.aprovar (ex.: GESTOR_RH)
+  [['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], /^\/auditoria(?!\/solicitacoes-pendentes$|\/solicitacoes\/\d+(\/(aprovar|rejeitar))?$|\/usuarios\/\d+\/reenviar-ativacao$)(\/.*)?$/, ['auditoria.visualizar']],
+  [['GET'], /^\/auditoria\/solicitacoes-pendentes$/, ['auditoria.visualizar', 'usuarios.aprovar']],
   [['POST'], /^\/auditoria\/solicitacoes\/\d+\/(aprovar|rejeitar)$/, ['usuarios.aprovar']],
   [['PUT'], /^\/auditoria\/solicitacoes\/\d+$/, ['usuarios.aprovar']],
   [['POST'], /^\/auditoria\/usuarios\/\d+\/reenviar-ativacao$/, ['usuarios.aprovar']]
@@ -941,6 +948,8 @@ async function obterPermissoesEModulos(db, usuario) {
       const todas = await d1All(db, `SELECT chave FROM permissoes`);
       for (const r of todas) permSet.add(r.chave);
     } catch (_) { }
+    // Decisões disciplinares exclusivas do Administrador Geral (Skill 9)
+    if (perfilNorm === 'ADMINISTRADOR') for (const p of PERMISSOES_EXCLUSIVAS_ADMIN_GERAL) permSet.delete(p);
   } else {
     // Mesma semântica do Express (src/middleware/permissions.js): para os cargos oficiais
     // a matriz fixa é a fonte de verdade; perfil_permissoes só é consultada para perfis
@@ -1109,9 +1118,12 @@ function isUserAdmin(usuario) {
   return ['ADMIN', 'ADMINISTRADOR'].includes(p);
 }
 
+// Decisões disciplinares reservadas ao Administrador Geral (ADMIN): homologar/aceitar, rejeitar e revogar advertências
+const PERMISSOES_EXCLUSIVAS_ADMIN_GERAL = ['advertencias.homologar', 'advertencias.revogar'];
+
 function hasPerm(auth, chave) {
   if (!auth || !auth.usuario) return false;
-  if (isUserAdmin(auth.usuario)) return true;
+  if (isUserAdmin(auth.usuario)) return !(normalizeProfile(auth.usuario.perfil) === 'ADMINISTRADOR' && PERMISSOES_EXCLUSIVAS_ADMIN_GERAL.includes(chave));
   return Array.isArray(auth.permissoes) && auth.permissoes.includes(chave);
 }
 
@@ -1276,6 +1288,8 @@ async function ensureDbInit(db) {
 // ─── Ocorrências: caixa de status padronizada e ciclo de vida do equipamento ──
 const STATUS_OCORRENCIA_VALIDOS = ['aberto', 'em_andamento', 'resolvido'];
 const PARECER_ESCALONAMENTO_MIN = 10;
+// Tipos de documento com numeração oficial (chave -> prefixo usado no título)
+const TIPOS_NUMERACAO_DOCUMENTO = { carta_anuencia: 'Carta de Anuência' };
 function normalizarStatusOcorrencia(status) {
   if (status === undefined || status === null || status === '') return status;
   return String(status).trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -1412,6 +1426,31 @@ const FROM_COMPRAS_D1 = `FROM compras c
        LEFT JOIN setores s ON s.id = c.setor_id
        LEFT JOIN insumos i ON i.id = c.insumo_id
        LEFT JOIN usuarios r ON r.id = c.recebido_por`;
+
+// ─── Auditoria: filtros compartilhados entre a listagem e a exportação CSV ─
+const LIMITE_EXPORTACAO_AUDITORIA = 5000;
+// Perfis que só ADMIN/ADMINISTRADOR podem conceder ao aprovar um cadastro
+const PERFIS_NIVEL_SUPERIOR = ['ADMIN', 'ADMINISTRADOR'];
+function filtrosAuditoriaD1(searchParams) {
+  const conds = ['1=1'];
+  const params = [];
+  const usuario_id = searchParams.get('usuario_id');
+  const acao = searchParams.get('acao');
+  const entidade = searchParams.get('entidade');
+  const data_inicio = searchParams.get('data_inicio');
+  const data_fim = searchParams.get('data_fim');
+  const q = searchParams.get('q');
+  if (usuario_id) { conds.push('a.usuario_id = ?'); params.push(usuario_id); }
+  if (acao) { conds.push('a.acao LIKE ?'); params.push(`%${acao}%`); }
+  if (entidade) { conds.push('a.entidade = ?'); params.push(entidade); }
+  if (data_inicio) { conds.push('date(a.created_at) >= ?'); params.push(data_inicio); }
+  if (data_fim) { conds.push('date(a.created_at) <= ?'); params.push(data_fim); }
+  if (q) {
+    conds.push('(a.descricao LIKE ? OR a.acao LIKE ? OR u.nome LIKE ?)');
+    params.push(`%${q}%`, `%${q}%`, `%${q}%`);
+  }
+  return { where: conds.join(' AND '), params };
+}
 
 // ─── Limpeza: checklist padrão da vistoria ──────────────────────────────────
 const STATUS_LIMPEZA_VALIDOS = ['pendente', 'em_execucao', 'concluido'];
@@ -4183,11 +4222,54 @@ async function handleRequest(context) {
       });
     }
 
+    // Numeração oficial sequencial por tipo e ano, sem repetição (ex.: Carta de Anuência 2026/552)
+    if (route === '/documentos/numeracao' && method === 'POST') {
+      const { tipo } = await getBodyData(request);
+      const tipoDoc = String(tipo || 'carta_anuencia').trim().toLowerCase();
+      if (!TIPOS_NUMERACAO_DOCUMENTO[tipoDoc]) {
+        return jsonResponse({ success: false, message: 'Tipo de documento sem numeração oficial.' }, 422);
+      }
+      const ano = new Date().getFullYear();
+      // Na primeira emissão do ano, continua a partir do maior número já usado (evita colidir com cartas antigas)
+      const existente = await d1First(db, `SELECT ultimo_numero FROM documentos_numeracao WHERE tipo = ? AND ano = ? LIMIT 1`, [tipoDoc, ano]);
+      if (!existente) {
+        const prefixo = TIPOS_NUMERACAO_DOCUMENTO[tipoDoc];
+        const antigos = await d1All(
+          db,
+          `SELECT titulo, numero_ato FROM documentos WHERE numero_ato LIKE ? OR titulo LIKE ?`,
+          [`${ano}/%`, `${prefixo} Nº ${ano}/%`]
+        );
+        let maior = 0;
+        for (const d of antigos) {
+          const m = String(d.numero_ato || d.titulo || '').match(new RegExp(`${ano}/(\\d+)`));
+          if (m) maior = Math.max(maior, parseInt(m[1], 10) || 0);
+        }
+        await d1Run(db, `INSERT OR IGNORE INTO documentos_numeracao (tipo, ano, ultimo_numero) VALUES (?, ?, ?)`, [tipoDoc, ano, maior]);
+      }
+      const prox = await d1First(
+        db,
+        `UPDATE documentos_numeracao SET ultimo_numero = ultimo_numero + 1, updated_at = datetime('now') WHERE tipo = ? AND ano = ? RETURNING ultimo_numero`,
+        [tipoDoc, ano]
+      );
+      if (!prox) return jsonResponse({ success: false, message: 'Não foi possível reservar o número do documento.' }, 500);
+      const numero = `${ano}/${String(prox.ultimo_numero).padStart(3, '0')}`;
+      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'RESERVAR_NUMERO_DOCUMENTO', entidade: 'documentos', entidade_id: null, descricao: `Número ${numero} reservado para ${TIPOS_NUMERACAO_DOCUMENTO[tipoDoc]}.`, ip, user_agent: userAgent });
+      return jsonResponse({ success: true, data: { numero, ano, sequencial: Number(prox.ultimo_numero), tipo: tipoDoc } }, 201);
+    }
+
     if (route === '/documentos' && method === 'POST') {
       const body = await getBodyData(request);
       const { titulo, descricao, setor_id } = body;
       if (!titulo || String(titulo).trim().length < 3) {
         return jsonResponse({ success: false, message: 'O título do documento deve ter no mínimo 3 caracteres.' }, 422);
+      }
+      // Idempotência: um ato numerado é arquivado uma única vez (evita duplicar "Gerar" + "Salvar no Acervo")
+      const numeroAto = body.numero_ato ? String(body.numero_ato).trim() : null;
+      if (numeroAto) {
+        const jaArquivado = await d1First(db, `SELECT id FROM documentos WHERE numero_ato = ? AND deleted_at IS NULL LIMIT 1`, [numeroAto]);
+        if (jaArquivado) {
+          return jsonResponse({ success: true, message: `O documento nº ${numeroAto} já está arquivado no acervo.`, data: { id: jaArquivado.id, ja_arquivado: true } });
+        }
       }
       const arq = body._arquivo || {};
       const nomeOriginal = arq.name || body.nome_original || `${String(titulo).trim()}.pdf`;
@@ -4199,9 +4281,9 @@ async function handleRequest(context) {
 
       const res = await d1Run(
         db,
-        `INSERT INTO documentos (titulo, descricao, setor_id, responsavel_id, nome_original, nome_armazenado, caminho, mime_type, tamanho, extensao, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ativo')`,
-        [String(titulo).trim(), descricao ? String(descricao).trim() : null, setor_id ? Number(setor_id) : null, usuario.id, nomeOriginal, `doc_${Date.now()}${ext}`, caminho, mime, tamanho, ext]
+        `INSERT INTO documentos (titulo, descricao, setor_id, responsavel_id, nome_original, nome_armazenado, caminho, mime_type, tamanho, extensao, status, numero_ato)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ativo', ?)`,
+        [String(titulo).trim(), descricao ? String(descricao).trim() : null, setor_id ? Number(setor_id) : null, usuario.id, nomeOriginal, `doc_${Date.now()}${ext}`, caminho, mime, tamanho, ext, numeroAto]
       );
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'ENVIAR_DOCUMENTO', entidade: 'documentos', entidade_id: res.insertId, descricao: `Documento "${titulo}" enviado.`, ip, user_agent: userAgent });
       return jsonResponse({
@@ -4381,8 +4463,46 @@ async function handleRequest(context) {
     // 16. AUDITORIA & GESTÃO DE ACESSOS (/auditoria/*)
     // =========================================================================
     if (route.startsWith('/auditoria')) {
-      if (!isUserAdmin(usuario) && !hasPerm(auth, 'auditoria.visualizar')) {
+      const podeGovernanca = isUserAdmin(usuario) || hasPerm(auth, 'auditoria.visualizar');
+      // Fila de aprovação de cadastros: liberada também a quem tem só usuarios.aprovar (sem logs nem outras abas)
+      const rotaFilaAprovacao = (route === '/auditoria/solicitacoes-pendentes' && method === 'GET')
+        || (/^\/auditoria\/solicitacoes\/\d+$/.test(route) && method === 'PUT')
+        || (/^\/auditoria\/solicitacoes\/\d+\/(aprovar|rejeitar)$/.test(route) && method === 'POST')
+        || (/^\/auditoria\/usuarios\/\d+\/reenviar-ativacao$/.test(route) && method === 'POST');
+      if (!podeGovernanca && !(rotaFilaAprovacao && hasPerm(auth, 'usuarios.aprovar'))) {
         return jsonResponse({ success: false, message: 'Acesso restrito ao módulo de Auditoria.' }, 403);
+      }
+      // Aprovador sem perfil administrativo: só atua em cadastros pendentes e não concede perfis de nível superior
+      const aprovadorRestrito = !isUserAdmin(usuario);
+      const validarAlvoAprovadorRestrito = (alvo, perfilDestino) => {
+        if (!aprovadorRestrito) return null;
+        if (alvo && !['PENDENTE', 'AGUARDANDO_ATIVACAO'].includes(String(alvo.status || '').toUpperCase())) {
+          return jsonResponse({ success: false, message: 'Seu perfil só pode atuar em solicitações de cadastro pendentes.' }, 403);
+        }
+        const perfis = [perfilDestino, alvo?.perfil].map(p => normalizeProfile(p)).filter(Boolean);
+        if (perfis.some(p => PERFIS_NIVEL_SUPERIOR.includes(p))) {
+          return jsonResponse({ success: false, message: 'Somente ADMIN ou ADMINISTRADOR podem aprovar contas dos perfis ADMIN e ADMINISTRADOR.' }, 403);
+        }
+        return null;
+      };
+
+      if (route === '/auditoria/exportar' && method === 'GET') {
+        if (!hasPerm(auth, 'auditoria.exportar')) {
+          return jsonResponse({ success: false, message: 'Acesso negado. Necessária a permissão auditoria.exportar.' }, 403);
+        }
+        const { where, params } = filtrosAuditoriaD1(url.searchParams);
+        const rows = await d1All(
+          db,
+          `SELECT a.id, a.created_at, a.acao, a.entidade, a.entidade_id, a.descricao, a.ip,
+                  a.usuario_id, u.nome AS usuario_nome, u.email AS usuario_email
+           FROM auditoria a LEFT JOIN usuarios u ON u.id = a.usuario_id
+           WHERE ${where}
+           ORDER BY a.created_at DESC, a.id DESC
+           LIMIT ${LIMITE_EXPORTACAO_AUDITORIA}`,
+          params
+        );
+        await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'EXPORTAR_AUDITORIA', entidade: 'auditoria', entidade_id: null, descricao: `Exportação CSV da trilha de auditoria (${rows.length} registros).`, ip, user_agent: userAgent });
+        return jsonResponse({ success: true, data: rows, meta: { total: rows.length, limite: LIMITE_EXPORTACAO_AUDITORIA } });
       }
 
       if (route === '/auditoria/usuarios-online' && method === 'GET') {
@@ -4464,6 +4584,8 @@ async function handleRequest(context) {
         if (perfil && !PERFIS_VALIDOS.includes(String(perfil))) {
           return jsonResponse({ success: false, message: 'Perfil inválido.' }, 422);
         }
+        const negadoEdicao = validarAlvoAprovadorRestrito(atual, perfil);
+        if (negadoEdicao) return negadoEdicao;
         if (!isAdminGeral(usuario) && (perfilEhAdmin(perfil) || perfilEhAdmin(atual.perfil))) {
           return jsonResponse({ success: false, message: 'Apenas o Administrador Geral pode gerenciar contas do perfil ADMIN.' }, 403);
         }
@@ -4517,6 +4639,8 @@ async function handleRequest(context) {
         if (!PERFIS_VALIDOS.includes(String(perfilFinal))) {
           return jsonResponse({ success: false, message: 'Perfil inválido.' }, 422);
         }
+        const negadoAprovacao = validarAlvoAprovadorRestrito(atual, perfilFinal);
+        if (negadoAprovacao) return negadoAprovacao;
         if (!isAdminGeral(usuario) && (perfilEhAdmin(perfilFinal) || perfilEhAdmin(atual.perfil))) {
           return jsonResponse({ success: false, message: 'Apenas o Administrador Geral pode gerenciar contas do perfil ADMIN.' }, 403);
         }
@@ -4613,8 +4737,10 @@ async function handleRequest(context) {
       const matchRejeitar = route.match(/^\/auditoria\/solicitacoes\/(\d+)\/rejeitar$/);
       if (matchRejeitar && method === 'POST') {
         const id = matchRejeitar[1];
-        const solicitacao = await d1First(db, `SELECT nome, email, perfil FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+        const solicitacao = await d1First(db, `SELECT nome, email, perfil, status FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
         if (!solicitacao) return jsonResponse({ success: false, message: 'Solicitação não encontrada.' }, 404);
+        const negadoRejeicao = validarAlvoAprovadorRestrito(solicitacao, null);
+        if (negadoRejeicao) return negadoRejeicao;
         if (perfilEhAdmin(solicitacao.perfil) && !isAdminGeral(usuario)) {
           return jsonResponse({ success: false, message: 'Apenas o Administrador Geral pode gerenciar contas do perfil ADMIN.' }, 403);
         }
@@ -4647,8 +4773,10 @@ async function handleRequest(context) {
       const matchReenviar = route.match(/^\/auditoria\/usuarios\/(\d+)\/reenviar-ativacao$/);
       if (matchReenviar && method === 'POST') {
         const id = matchReenviar[1];
-        const userTarget = await d1First(db, 'SELECT id, nome, email FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1', [id]);
+        const userTarget = await d1First(db, 'SELECT id, nome, email, perfil, status FROM usuarios WHERE id = ? AND deleted_at IS NULL LIMIT 1', [id]);
         if (!userTarget) return jsonResponse({ success: false, message: 'Usuário não encontrado.' }, 404);
+        const negadoReenvio = validarAlvoAprovadorRestrito(userTarget, null);
+        if (negadoReenvio) return negadoReenvio;
 
         const rawToken = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
         const tokenHash = await sha256Hex(rawToken);
