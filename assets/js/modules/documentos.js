@@ -51,6 +51,11 @@ window.DocumentosModule = {
     return window.Auth?.hasAnyPermission?.(['documentos.gerar', 'documentos.criar', 'documentos.enviar']) || false;
   },
 
+  // Arquivar no acervo grava em POST /documentos, que exige documentos.enviar ou documentos.criar
+  _podeArquivarNoAcervo() {
+    return !!(window.Auth?.isAdmin?.() || window.Auth?.hasAnyPermission?.(['documentos.enviar', 'documentos.criar']));
+  },
+
   async render(container) {
     const rawHash = (window.location.hash || '').toLowerCase();
     const podeGerar = this._podeGerarDocumentos();
@@ -461,6 +466,7 @@ window.DocumentosModule = {
   },
 
   _renderGeradorHTML() {
+    const podeArquivar = this._podeArquivarNoAcervo();
     return `
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <!-- Coluna Esquerda: Formulário de Emissão (lg:col-span-5) -->
@@ -581,14 +587,14 @@ window.DocumentosModule = {
                   <span>Imprimir / PDF</span>
                 </button>
 
-                <button 
-                  id="btn-salvar-direto" 
+                ${podeArquivar ? `<button
+                  id="btn-salvar-direto"
                   type="button" 
                   class="py-2.5 px-3 rounded-xl font-bold text-xs bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <i data-lucide="folder-plus" class="w-3.5 h-3.5"></i>
                   <span>Salvar no Acervo</span>
-                </button>
+                </button>` : ''}
               </div>
             </div>
           </form>
@@ -617,15 +623,15 @@ window.DocumentosModule = {
                 <span>Imprimir / PDF</span>
               </button>
 
-              <button 
-                id="btn-salvar-repositorio" 
+              ${podeArquivar ? `<button
+                id="btn-salvar-repositorio"
                 type="button" 
                 class="btn-primary text-xs py-1.5 px-3 flex items-center gap-1.5 cursor-pointer shadow-md shadow-blue-500/20"
                 title="Arquivar carta gerada no Repositório Digital de Documentos"
               >
                 <i data-lucide="folder-plus" class="w-3.5 h-3.5"></i>
                 <span>Salvar no Repositório</span>
-              </button>
+              </button>` : ''}
             </div>
           </div>
 
@@ -789,8 +795,12 @@ window.DocumentosModule = {
         setTimeout(() => folha.classList.remove('ring-4', 'ring-amber-500/40'), 1500);
       }
 
-      // Auto-salva no repositório digital com fallback defensivo
+      // Auto-salva no repositório digital com fallback defensivo.
+      // Perfis sem documentos.enviar/criar (ex.: OPERADOR) apenas geram e imprimem a carta: a API recusaria (403).
+      const podeArquivar = this._podeArquivarNoAcervo();
+      let arquivado = false;
       try {
+        if (!podeArquivar) throw Object.assign(new Error('sem permissão de arquivamento'), { semPermissao: true });
         await window.API.createDocumento({
           titulo: `Carta de Anuência Nº ${this.dadosGerador.numero} - ${solicitante}`,
           descricao: `Autorização formal de uso do espaço "${espaco}" em ${dataEvento} (Público: ${publico}). Finalidade: ${finalidade}`,
@@ -800,10 +810,11 @@ window.DocumentosModule = {
           mime_type: 'application/pdf',
           extensao: 'pdf'
         });
+        arquivado = true;
         const docs = await window.API.getDocumentos().catch(() => []);
         if (Array.isArray(docs)) this.items = docs;
       } catch (err) {
-        console.warn('Documento salvo no acervo com fallback local:', err);
+        if (!err?.semPermissao) console.warn('Documento salvo no acervo com fallback local:', err);
       } finally {
         if (btnGerar) {
           btnGerar.disabled = false;
@@ -813,12 +824,14 @@ window.DocumentosModule = {
 
       window.UI.toast({
         title: 'Carta de Anuência Emitida!',
-        message: `Documento oficial nº ${this.dadosGerador.numero} homologado com sucesso.`,
+        message: arquivado
+          ? `Documento oficial nº ${this.dadosGerador.numero} homologado com sucesso.`
+          : `Documento nº ${this.dadosGerador.numero} gerado. Use "Imprimir / PDF" para salvar uma cópia.`,
         type: 'success'
       });
 
       // Abre modal com opções imediatas: Imprimir PDF / Ver Repositório / Continuar
-      this._exibirModalSucessoEmissao(container);
+      this._exibirModalSucessoEmissao(container, arquivado);
     };
 
     container.querySelector('#btn-submit-gerar')?.addEventListener('click', handleGerarDocumento);
@@ -830,7 +843,7 @@ window.DocumentosModule = {
     container.querySelector('#btn-salvar-direto')?.addEventListener('click', () => this._salvarNoRepositorio(container));
   },
 
-  _exibirModalSucessoEmissao(container) {
+  _exibirModalSucessoEmissao(container, arquivado = true) {
     document.getElementById('modal-sucesso-carta')?.remove();
 
     const modal = document.createElement('div');
@@ -871,10 +884,13 @@ window.DocumentosModule = {
           </div>
           <div class="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
             <span class="text-slate-500 dark:text-slate-400 font-medium">Status do Acervo:</span>
-            <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
+            ${arquivado ? `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
               Registrado no Repositório Digital
-            </span>
+            </span>` : `<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">
+              <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+              Não arquivado (somente impressão)
+            </span>`}
           </div>
         </div>
 
@@ -887,15 +903,15 @@ window.DocumentosModule = {
             <span>Imprimir / Salvar em PDF Agora</span>
           </button>
 
-          <div class="grid grid-cols-2 gap-2">
-            <button 
-              id="btn-modal-ver-repositorio" 
+          <div class="grid ${arquivado ? 'grid-cols-2' : 'grid-cols-1'} gap-2">
+            ${arquivado ? `<button
+              id="btn-modal-ver-repositorio"
               class="py-2.5 px-3 rounded-xl font-bold text-xs bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <i data-lucide="folder" class="w-3.5 h-3.5"></i>
               <span>Ver no Repositório</span>
-            </button>
-            <button 
+            </button>` : ''}
+            <button
               id="btn-modal-fechar" 
               class="py-2.5 px-3 rounded-xl font-bold text-xs bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
             >

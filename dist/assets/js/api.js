@@ -110,8 +110,10 @@ class ApiService {
       const errBody = await response.json().catch(() => ({}));
       const msg = errBody.message || 'Sessão expirada. Faça login novamente.';
 
-      // Qualquer 401 em endpoint autenticado indica sessão inválida ou ausente
-      if (!window.Auth?.isVisitante()) {
+      // Qualquer 401 em endpoint autenticado indica sessão inválida ou ausente,
+      // exceto na troca de senha: ali o 401 significa "senha atual incorreta" e a sessão continua válida.
+      const credencialRecusada = String(endpoint).startsWith(`${CONFIG.ENDPOINTS.AUTH}/alterar-senha`);
+      if (!credencialRecusada && !window.Auth?.isVisitante()) {
         window.Auth?.forcarLogout();
       }
       throw new Error(msg);

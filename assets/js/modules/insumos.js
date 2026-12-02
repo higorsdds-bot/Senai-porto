@@ -523,9 +523,11 @@ window.InsumosModule = {
               name="quantidade" 
               required 
               min="0"
-              value="${item ? item.quantidade : '0'}" 
-              class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 font-mono"
+              value="${item ? item.quantidade : '0'}"
+              ${item ? 'readonly title="O saldo só muda por movimentação (Movimentar ou Transferir / Dar baixa), para manter a rastreabilidade."' : ''}
+              class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 ${item ? 'bg-slate-100 dark:bg-slate-800 cursor-not-allowed' : 'bg-white dark:bg-slate-900'} text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20 font-mono"
             />
+            ${item ? '<p class="mt-1 text-[10px] text-slate-500 dark:text-slate-400">Altere o saldo pela movimentação de estoque.</p>' : ''}
           </div>
 
           <div>

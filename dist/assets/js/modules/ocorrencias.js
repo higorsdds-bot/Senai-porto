@@ -1190,7 +1190,8 @@ window.OcorrenciasModule = {
         }
 
         try {
-          await window.API.escalonarOcorrencia(id, { nivel, motivo });
+          // Express e Function D1 leem o parecer em parecer_tecnico
+          await window.API.escalonarOcorrencia(id, { nivel, parecer_tecnico: motivo });
           if (window.UI?.toast) window.UI.toast({ title: 'Chamado Escalonado', message: `Transferido para o nível ${nivel}.`, type: 'success' });
           await this.abrirDetalhes(id);
           const container = document.getElementById('main-content');

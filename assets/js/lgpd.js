@@ -516,6 +516,11 @@
      * Vincula listeners de cliques nos botões do banner e modais
      */
     _vincularEventosGlobais() {
+      // init() é chamado pelo próprio lgpd.js e pelo app.js: vincula os eventos uma única vez
+      if (this._eventosVinculados) return;
+      if (!document.getElementById('hub-lgpd-container')) return;
+      this._eventosVinculados = true;
+
       // Banner
       document.getElementById('btn-lgpd-aceitar-todos')?.addEventListener('click', () => {
         this.aceitarTodos();

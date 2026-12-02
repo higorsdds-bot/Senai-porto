@@ -1205,12 +1205,62 @@ async function sha256Hex(str) {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+// Colunas aditivas: bases D1 já publicadas recebem as colunas novas sem migração manual.
+// Somente ADD COLUMN (nunca remove nem altera dados existentes).
+const D1_COLUNAS_ADITIVAS = {
+  usuario_permissoes: [['deleted_at', 'DATETIME']],
+  eventos: [
+    ['participantes', 'INTEGER'],
+    ['setor_id', 'INTEGER'],
+    ['visibilidade', "TEXT NOT NULL DEFAULT 'publico'"]
+  ],
+  compras: [
+    ['fornecedor', 'TEXT'],
+    ['prazo_entrega', 'DATE'],
+    ['proposta_url', 'TEXT'],
+    ['proposta_nome', 'TEXT'],
+    ['insumo_id', 'INTEGER'],
+    ['recebido_por', 'INTEGER'],
+    ['recebido_em', 'DATETIME']
+  ],
+  limpeza: [
+    ['checklist', 'TEXT'],
+    ['observacoes', 'TEXT']
+  ],
+  documentos: [['numero_ato', 'TEXT']]
+};
+
+async function garantirColunasD1(db, tabela, colunas) {
+  let existentes;
+  try {
+    existentes = new Set((await d1All(db, `PRAGMA table_info(${tabela})`)).map(c => c.name));
+  } catch (_) { return; }
+  if (!existentes.size) return; // tabela inexistente: nada a fazer
+  for (const [nome, definicao] of colunas) {
+    if (existentes.has(nome)) continue;
+    try { await d1Run(db, `ALTER TABLE ${tabela} ADD COLUMN ${nome} ${definicao}`); } catch (_) { }
+  }
+}
+
 let _dbInitPromise = null;
 async function ensureDbInit(db) {
   if (_dbInitPromise) return _dbInitPromise;
   _dbInitPromise = (async () => {
-    // Soft delete em usuario_permissoes (bases D1 anteriores à coluna deleted_at)
-    try { await d1Run(db, 'ALTER TABLE usuario_permissoes ADD COLUMN deleted_at DATETIME'); } catch (_) { }
+    for (const [tabela, colunas] of Object.entries(D1_COLUNAS_ADITIVAS)) {
+      await garantirColunasD1(db, tabela, colunas);
+    }
+    // Numeração oficial sequencial por tipo e ano (ex.: Carta de Anuência 2026/0001)
+    try {
+      await d1Run(db, `CREATE TABLE IF NOT EXISTS documentos_numeracao (
+        tipo          TEXT NOT NULL,
+        ano           INTEGER NOT NULL,
+        ultimo_numero INTEGER NOT NULL DEFAULT 0,
+        updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (tipo, ano)
+      )`);
+      await d1Run(db, 'CREATE INDEX IF NOT EXISTS idx_eventos_del_data ON eventos(deleted_at, data)');
+      await d1Run(db, 'CREATE INDEX IF NOT EXISTS idx_documentos_numero_ato ON documentos(numero_ato)');
+    } catch (_) { }
     try {
       await d1Run(db, 'CREATE INDEX IF NOT EXISTS idx_ocorrencias_del_created ON ocorrencias(deleted_at, created_at DESC)');
       await d1Run(db, 'CREATE INDEX IF NOT EXISTS idx_ocorrencias_status ON ocorrencias(status, deleted_at)');
@@ -1225,6 +1275,7 @@ async function ensureDbInit(db) {
 
 // ─── Ocorrências: caixa de status padronizada e ciclo de vida do equipamento ──
 const STATUS_OCORRENCIA_VALIDOS = ['aberto', 'em_andamento', 'resolvido'];
+const PARECER_ESCALONAMENTO_MIN = 10;
 function normalizarStatusOcorrencia(status) {
   if (status === undefined || status === null || status === '') return status;
   return String(status).trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -1236,6 +1287,152 @@ async function restaurarEquipamentoSeResolvidaD1(db, ocorrenciaId, status) {
   if (oc && oc.equipamento_id) {
     await d1Run(db, `UPDATE equipamentos SET estado = 'bom', updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [oc.equipamento_id]);
   }
+}
+
+// ─── Agenda: período obrigatório e conflito de reserva por espaço ───────────
+// Espelho de src/services/agenda.js (Express). Datas no formato "YYYY-MM-DD[T ]HH:MM[:SS]".
+const DURACAO_PADRAO_EVENTO_MIN = 60; // eventos antigos sem término contam como 1 hora
+const VISIBILIDADES_EVENTO = ['publico', 'interno'];
+
+function normalizarLocalEvento(local) {
+  return String(local || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function minutosDataHora(valor) {
+  const m = String(valor || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (!m) return null;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) / 60000;
+}
+
+function formatarDataHoraBR(valor) {
+  const m = String(valor || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (!m) return String(valor || '');
+  return `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` ${m[4]}:${m[5]}` : ''}`;
+}
+
+function validarPeriodoEvento(data, dataFim) {
+  const ini = minutosDataHora(data);
+  if (ini === null) return 'Informe uma data e horário de início válidos.';
+  if (!dataFim) return 'Informe a data e o horário de término do evento.';
+  const fim = minutosDataHora(dataFim);
+  if (fim === null) return 'Informe uma data e horário de término válidos.';
+  if (fim <= ini) return 'O término do evento deve ser posterior ao início.';
+  return null;
+}
+
+function intervaloEvento(data, dataFim) {
+  const ini = minutosDataHora(data);
+  if (ini === null) return null;
+  let fim = minutosDataHora(dataFim);
+  if (fim === null || fim <= ini) fim = ini + DURACAO_PADRAO_EVENTO_MIN;
+  return [ini, fim];
+}
+
+function diaIso(minutos) {
+  return new Date(minutos * 60000).toISOString().slice(0, 10);
+}
+
+// Retorna o primeiro evento ativo (não excluído e não cancelado) no mesmo espaço com horário sobreposto
+async function buscarConflitoEventoD1(db, { local, data, data_fim, ignorarId = null }) {
+  const alvo = intervaloEvento(data, data_fim);
+  const localNorm = normalizarLocalEvento(local);
+  if (!alvo || !localNorm) return null;
+  const params = [diaIso(alvo[1] + 1440), diaIso(alvo[0] - 1440)];
+  let sql = `SELECT id, titulo, local, data, data_fim FROM eventos
+             WHERE deleted_at IS NULL AND COALESCE(status, 'agendado') <> 'cancelado'
+               AND substr(data, 1, 10) <= ? AND substr(COALESCE(data_fim, data), 1, 10) >= ?`;
+  if (ignorarId) { sql += ' AND id <> ?'; params.push(Number(ignorarId)); }
+  const candidatos = await d1All(db, sql, params);
+  return candidatos.find(ev => {
+    if (normalizarLocalEvento(ev.local) !== localNorm) return false;
+    const outro = intervaloEvento(ev.data, ev.data_fim);
+    return outro && alvo[0] < outro[1] && outro[0] < alvo[1];
+  }) || null;
+}
+
+function mensagemConflitoEvento(ev) {
+  const fim = ev.data_fim ? ` a ${formatarDataHoraBR(ev.data_fim)}` : '';
+  return `Conflito de agenda: o espaço "${ev.local}" já está reservado para "${ev.titulo || 'evento'}" (#EVT-${ev.id}) de ${formatarDataHoraBR(ev.data)}${fim}. Escolha outro horário ou espaço.`;
+}
+
+// ─── Compras: ciclo de vida do pedido ───────────────────────────────────────
+// Espelho de src/routes/compras.js. 'entregue' só é alcançado pela entrada (PATCH /compras/:id/entrada).
+const STATUS_COMPRA_VALIDOS = ['pendente', 'em_cotacao', 'aprovado', 'entregue', 'cancelado'];
+const TRANSICOES_COMPRA = {
+  pendente: ['em_cotacao', 'aprovado', 'cancelado'],
+  em_cotacao: ['aprovado', 'cancelado'],
+  aprovado: ['cancelado'],
+  entregue: [],
+  cancelado: []
+};
+const ROTULO_STATUS_COMPRA = {
+  pendente: 'Pendente', em_cotacao: 'Em cotação', aprovado: 'Aprovado', entregue: 'Entregue', cancelado: 'Cancelado'
+};
+const LIMITE_PROPOSTA_BYTES = 1.5 * 1024 * 1024; // limite seguro para gravar o anexo em uma linha do D1
+
+// administrativo = edição integral do ADMIN/ADMINISTRADOR: pode pular etapas, mas não sai de status final
+// nem marca 'entregue' (isso só acontece na entrada, que movimenta o estoque).
+function validarTransicaoCompra(atual, novo, { administrativo = false } = {}) {
+  if (!STATUS_COMPRA_VALIDOS.includes(novo)) return `Status inválido. Use: ${STATUS_COMPRA_VALIDOS.join(', ')}.`;
+  if (novo === atual) return null;
+  if (novo === 'entregue') return 'O status "Entregue" é registrado somente pela entrada do pedido (botão "Dar entrada").';
+  if (['entregue', 'cancelado'].includes(atual)) return `Pedido ${ROTULO_STATUS_COMPRA[atual].toLowerCase()} é final e não pode mudar de status.`;
+  if (administrativo) return null;
+  const permitidos = TRANSICOES_COMPRA[atual] || [];
+  if (!permitidos.includes(novo)) {
+    const opcoes = permitidos.map(s => ROTULO_STATUS_COMPRA[s]).join(', ') || 'nenhuma';
+    return `Transição inválida: ${ROTULO_STATUS_COMPRA[atual] || atual} → ${ROTULO_STATUS_COMPRA[novo]}. A partir de "${ROTULO_STATUS_COMPRA[atual] || atual}" é permitido: ${opcoes}.`;
+  }
+  return null;
+}
+
+function validarCamposCompra({ prazo_entrega, proposta } = {}) {
+  if (prazo_entrega && !/^\d{4}-\d{2}-\d{2}$/.test(String(prazo_entrega))) {
+    return { status: 422, message: 'Prazo de entrega inválido (use o formato AAAA-MM-DD).' };
+  }
+  if (proposta) {
+    if (proposta.size > LIMITE_PROPOSTA_BYTES) return { status: 413, message: 'A proposta deve ter no máximo 1,5 MB.' };
+    if (!/^(application\/pdf|image\/(png|jpe?g|webp))$/i.test(proposta.type || '')) {
+      return { status: 415, message: 'Formato de proposta não suportado. Envie PDF, PNG, JPG ou WEBP.' };
+    }
+  }
+  return null;
+}
+
+// Colunas da listagem de compras (nunca devolve o conteúdo do anexo, só o indicador)
+const SELECT_COLUNAS_COMPRA_D1 = `c.id, c.produto, c.descricao, c.quantidade, c.valor_estimado, c.status,
+       c.justificativa, c.created_at, c.updated_at,
+       c.solicitante_id, u.nome AS solicitante_nome,
+       c.setor_id, s.nome AS setor_nome,
+       c.fornecedor, c.prazo_entrega, c.proposta_nome,
+       CASE WHEN c.proposta_url IS NOT NULL AND c.proposta_url <> '' THEN 1 ELSE 0 END AS tem_proposta,
+       c.insumo_id, i.nome AS insumo_nome, c.recebido_em, c.recebido_por, r.nome AS recebido_por_nome`;
+const FROM_COMPRAS_D1 = `FROM compras c
+       LEFT JOIN usuarios u ON u.id = c.solicitante_id
+       LEFT JOIN setores s ON s.id = c.setor_id
+       LEFT JOIN insumos i ON i.id = c.insumo_id
+       LEFT JOIN usuarios r ON r.id = c.recebido_por`;
+
+// ─── Limpeza: checklist padrão da vistoria ──────────────────────────────────
+const STATUS_LIMPEZA_VALIDOS = ['pendente', 'em_execucao', 'concluido'];
+const CHECKLIST_LIMPEZA_ITENS = ['recolhimento_lixo', 'higienizacao_pisos', 'reposicao_sabonete', 'reposicao_papel'];
+function normalizarStatusLimpeza(status) {
+  const s = String(status || '').trim().toLowerCase().replace(/[\s-]+/g, '_').normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (s === 'limpo') return 'concluido';
+  if (s === 'nao_limpo') return 'pendente';
+  return s;
+}
+function normalizarChecklistLimpeza(valor) {
+  if (valor === undefined) return undefined;
+  if (valor === null || valor === '') return null;
+  let obj = valor;
+  if (typeof valor === 'string') {
+    try { obj = JSON.parse(valor); } catch (_) { return null; }
+  }
+  if (!obj || typeof obj !== 'object') return null;
+  const limpo = {};
+  for (const chave of CHECKLIST_LIMPEZA_ITENS) limpo[chave] = !!obj[chave];
+  return JSON.stringify(limpo);
 }
 
 // ─── Handler Principal do Cloudflare Pages Functions ─────────────────────────
@@ -1272,7 +1469,7 @@ async function handleRequest(context) {
 
   try {
     // Garante inicialização e índices de forma assíncrona/cacheada por isolate
-    ensureDbInit(db);
+    await ensureDbInit(db);
 
     // =========================================================================
     // 1. HEALTH CHECK
@@ -1326,7 +1523,8 @@ async function handleRequest(context) {
     if (route === '/publico/eventos' && method === 'GET') {
       const status = url.searchParams.get('status');
       const q = url.searchParams.get('q');
-      let conds = ['e.deleted_at IS NULL'];
+      // Visitantes veem apenas eventos públicos (eventos antigos, sem visibilidade, continuam públicos)
+      let conds = ['e.deleted_at IS NULL', "COALESCE(e.visibilidade, 'publico') = 'publico'"];
       let params = [];
       if (status) { conds.push('e.status = ?'); params.push(status); }
       if (q) { conds.push('(e.titulo LIKE ? OR e.local LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
@@ -1350,7 +1548,7 @@ async function handleRequest(context) {
         `SELECT e.id, e.titulo, e.local, e.descricao, e.data, e.data_fim, e.status, e.created_at,
                 e.responsavel_id, u.nome AS responsavel_nome
          FROM eventos e LEFT JOIN usuarios u ON u.id = e.responsavel_id
-         WHERE e.id = ? AND e.deleted_at IS NULL LIMIT 1`,
+         WHERE e.id = ? AND e.deleted_at IS NULL AND COALESCE(e.visibilidade, 'publico') = 'publico' LIMIT 1`,
         [matchPubEv[1]]
       );
       if (!row) return jsonResponse({ success: false, message: 'Evento não encontrado.' }, 404);
@@ -1973,24 +2171,70 @@ async function handleRequest(context) {
     if (route === '/setores' && method === 'GET') {
       const rows = await d1All(
         db,
-        `SELECT s.id, s.nome, s.created_at,
+        `SELECT s.id, s.nome, s.descricao, s.created_at, s.updated_at,
                 (SELECT COUNT(*) FROM usuarios u WHERE u.setor_id = s.id AND u.deleted_at IS NULL) AS total_usuarios
          FROM setores s WHERE s.deleted_at IS NULL ORDER BY s.nome ASC`
       );
       return jsonResponse({ success: true, data: rows });
     }
 
+    // Nome de setor único entre os ativos (comparação sem diferenciar caixa e espaços extras)
+    const setorDuplicadoD1 = async (nome, ignorarId = null) => {
+      const ativos = await d1All(db, `SELECT id, nome FROM setores WHERE deleted_at IS NULL`);
+      const alvo = String(nome).trim().replace(/\s+/g, ' ').toLowerCase();
+      return ativos.find(s => Number(s.id) !== Number(ignorarId) && String(s.nome).trim().replace(/\s+/g, ' ').toLowerCase() === alvo) || null;
+    };
+
     if (route === '/setores' && method === 'POST') {
       if (!hasPerm(auth, 'setores.criar')) {
         return jsonResponse({ success: false, message: 'Sem permissão para criar setor.' }, 403);
       }
-      const { nome } = await getBodyData(request);
+      const { nome, descricao } = await getBodyData(request);
       if (!nome || String(nome).trim().length < 2) {
-        return jsonResponse({ success: false, message: 'Nome do setor inválido.' }, 422);
+        return jsonResponse({ success: false, message: 'Nome do setor é obrigatório (mínimo 2 caracteres).' }, 422);
       }
-      const res = await d1Run(db, `INSERT INTO setores (nome) VALUES (?)`, [String(nome).trim()]);
-      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'CRIAR_SETOR', entidade: 'setores', entidade_id: res.insertId, descricao: `Setor "${nome}" criado.`, ip, user_agent: userAgent });
-      return jsonResponse({ success: true, data: { id: res.insertId, nome: String(nome).trim() } }, 201);
+      if (await setorDuplicadoD1(nome)) {
+        return jsonResponse({ success: false, message: `Já existe um setor ativo chamado "${String(nome).trim()}".` }, 409);
+      }
+      const res = await d1Run(db, `INSERT INTO setores (nome, descricao) VALUES (?, ?)`, [String(nome).trim(), descricao ? String(descricao).trim() : null]);
+      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'CRIAR_SETOR', entidade: 'setores', entidade_id: res.insertId, descricao: `Setor "${String(nome).trim()}" criado.`, ip, user_agent: userAgent });
+      return jsonResponse({ success: true, message: 'Setor criado.', data: { id: res.insertId, nome: String(nome).trim() } }, 201);
+    }
+
+    const matchSetorId = route.match(/^\/setores\/(\d+)$/);
+    if (matchSetorId && method === 'GET') {
+      const row = await d1First(db, `SELECT id, nome, descricao, created_at, updated_at FROM setores WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [matchSetorId[1]]);
+      if (!row) return jsonResponse({ success: false, message: 'Setor não encontrado.' }, 404);
+      return jsonResponse({ success: true, data: row });
+    }
+
+    if (matchSetorId && method === 'PUT') {
+      const id = matchSetorId[1];
+      const { nome, descricao } = await getBodyData(request);
+      if (!nome || String(nome).trim().length < 2) {
+        return jsonResponse({ success: false, message: 'Nome do setor é obrigatório (mínimo 2 caracteres).' }, 422);
+      }
+      const atual = await d1First(db, `SELECT id, nome FROM setores WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+      if (!atual) return jsonResponse({ success: false, message: 'Setor não encontrado.' }, 404);
+      if (await setorDuplicadoD1(nome, id)) {
+        return jsonResponse({ success: false, message: `Já existe um setor ativo chamado "${String(nome).trim()}".` }, 409);
+      }
+      await d1Run(db, `UPDATE setores SET nome = ?, descricao = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [String(nome).trim(), descricao ? String(descricao).trim() : null, id]);
+      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'EDITAR_SETOR', entidade: 'setores', entidade_id: Number(id), descricao: `Setor #${id} atualizado ("${atual.nome}" → "${String(nome).trim()}").`, ip, user_agent: userAgent });
+      return jsonResponse({ success: true, message: 'Setor atualizado.' });
+    }
+
+    if (matchSetorId && method === 'DELETE') {
+      const id = matchSetorId[1];
+      const atual = await d1First(db, `SELECT id, nome FROM setores WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+      if (!atual) return jsonResponse({ success: false, message: 'Setor não encontrado.' }, 404);
+      const vinculados = await d1First(db, `SELECT COUNT(*) AS total FROM usuarios WHERE setor_id = ? AND deleted_at IS NULL`, [id]);
+      if (Number(vinculados?.total || 0) > 0) {
+        return jsonResponse({ success: false, message: `O setor "${atual.nome}" possui ${vinculados.total} usuário(s) ativo(s). Transfira-os para outro setor antes de removê-lo.` }, 409);
+      }
+      await d1Run(db, `UPDATE setores SET deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [id]);
+      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'DELETAR_SETOR', entidade: 'setores', entidade_id: Number(id), descricao: `Setor "${atual.nome}" removido (soft delete).`, ip, user_agent: userAgent });
+      return jsonResponse({ success: true, message: 'Setor removido.' });
     }
 
     // =========================================================================
@@ -2569,14 +2813,17 @@ async function handleRequest(context) {
       if (!['N1', 'N2', 'N3'].includes(novoNivel)) {
         return jsonResponse({ success: false, message: 'Nível de escalonamento inválido. Use N1, N2 ou N3.' }, 422);
       }
+      // Parecer técnico obrigatório: registra o diagnóstico que justifica o escalonamento
+      const parecerInformado = String(parecer_tecnico || '').trim();
+      if (parecerInformado.length < PARECER_ESCALONAMENTO_MIN) {
+        return jsonResponse({ success: false, message: `Informe o parecer técnico do escalonamento (mínimo ${PARECER_ESCALONAMENTO_MIN} caracteres).` }, 422);
+      }
       const atual = await d1First(db, `SELECT id, nivel_atendimento, parecer_tecnico FROM ocorrencias WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
       if (!atual) return jsonResponse({ success: false, message: 'Ocorrência não encontrada.' }, 404);
 
       let parecerAtualizado = atual.parecer_tecnico || '';
-      if (parecer_tecnico && String(parecer_tecnico).trim()) {
-        const entrada = `[${new Date().toLocaleString('pt-BR')}] Escalonado de ${atual.nivel_atendimento || 'N1'} para ${novoNivel} por ${usuario.nome}:\n${String(parecer_tecnico).trim()}\n`;
-        parecerAtualizado = parecerAtualizado ? `${parecerAtualizado}\n${entrada}` : entrada;
-      }
+      const entrada = `[${new Date().toLocaleString('pt-BR')}] Escalonado de ${atual.nivel_atendimento || 'N1'} para ${novoNivel} por ${usuario.nome}:\n${parecerInformado}\n`;
+      parecerAtualizado = parecerAtualizado ? `${parecerAtualizado}\n${entrada}` : entrada;
 
       await d1Run(db, `UPDATE ocorrencias SET nivel_atendimento = ?, parecer_tecnico = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [novoNivel, parecerAtualizado, id]);
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'ESCALONAR_OCORRENCIA', entidade: 'ocorrencias', entidade_id: Number(id), descricao: `Ocorrência #${id} escalonada para ${novoNivel}.`, ip, user_agent: userAgent });
@@ -2649,17 +2896,12 @@ async function handleRequest(context) {
 
       if (status) { conds.push('c.status = ?'); params.push(status); }
       if (setor_id) { conds.push('c.setor_id = ?'); params.push(setor_id); }
-      if (q) { conds.push('c.produto LIKE ?'); params.push(`%${q}%`); }
+      if (q) { conds.push('(c.produto LIKE ? OR c.fornecedor LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
 
       const rows = await d1All(
         db,
-        `SELECT c.id, c.produto, c.descricao, c.quantidade, c.valor_estimado, c.status,
-                c.justificativa, c.created_at, c.updated_at,
-                c.solicitante_id, u.nome AS solicitante_nome,
-                c.setor_id, s.nome AS setor_nome
-         FROM compras c
-         LEFT JOIN usuarios u ON u.id = c.solicitante_id
-         LEFT JOIN setores s ON s.id = c.setor_id
+        `SELECT ${SELECT_COLUNAS_COMPRA_D1}
+         ${FROM_COMPRAS_D1}
          WHERE ${conds.join(' AND ')}
          ORDER BY c.created_at DESC`,
         params
@@ -2667,112 +2909,278 @@ async function handleRequest(context) {
       return jsonResponse({ success: true, data: rows });
     }
 
+    // Leitura de uma compra respeitando o escopo de visibilidade do perfil
+    const buscarCompraVisivelD1 = async (id, colunas = SELECT_COLUNAS_COMPRA_D1) => d1First(
+      db,
+      `SELECT ${colunas}
+       ${FROM_COMPRAS_D1}
+       WHERE c.id = ? AND c.deleted_at IS NULL
+         AND (
+           ? = 1
+           OR (? = 1 AND c.solicitante_id = ?)
+           OR (? = 1 AND c.status IN ('aprovado', 'entregue'))
+         ) LIMIT 1`,
+      [
+        id,
+        hasPerm(auth, 'compras.visualizar') ? 1 : 0,
+        hasPerm(auth, 'compras.visualizar_proprias') ? 1 : 0,
+        usuario.id,
+        hasPerm(auth, 'compras.visualizar_pedidos') ? 1 : 0
+      ]
+    );
+
     const matchCompraId = route.match(/^\/compras\/(\d+)$/);
     if (matchCompraId && method === 'GET') {
-      const row = await d1First(
-        db,
-        `SELECT c.id, c.produto, c.descricao, c.quantidade, c.valor_estimado, c.status,
-                c.justificativa, c.created_at, c.updated_at,
-                c.solicitante_id, u.nome AS solicitante_nome,
-                c.setor_id, s.nome AS setor_nome
-         FROM compras c
-         LEFT JOIN usuarios u ON u.id = c.solicitante_id
-         LEFT JOIN setores s ON s.id = c.setor_id
-         WHERE c.id = ? AND c.deleted_at IS NULL
-           AND (
-             ? = 1
-             OR (? = 1 AND c.solicitante_id = ?)
-             OR (? = 1 AND c.status IN ('aprovado', 'entregue'))
-           ) LIMIT 1`,
-        [
-          matchCompraId[1],
-          hasPerm(auth, 'compras.visualizar') ? 1 : 0,
-          hasPerm(auth, 'compras.visualizar_proprias') ? 1 : 0,
-          usuario.id,
-          hasPerm(auth, 'compras.visualizar_pedidos') ? 1 : 0
-        ]
-      );
+      const row = await buscarCompraVisivelD1(matchCompraId[1]);
       if (!row) return jsonResponse({ success: false, message: 'Compra não encontrada.' }, 404);
       return jsonResponse({ success: true, data: row });
+    }
+
+    const matchCompraProposta = route.match(/^\/compras\/(\d+)\/proposta$/);
+    if (matchCompraProposta && method === 'GET') {
+      const row = await buscarCompraVisivelD1(matchCompraProposta[1], 'c.id, c.proposta_url, c.proposta_nome');
+      if (!row || !row.proposta_url) return jsonResponse({ success: false, message: 'Proposta não encontrada para este pedido.' }, 404);
+      const parsed = parseDataUrl(row.proposta_url);
+      if (!parsed) return jsonResponse({ success: false, message: 'Arquivo da proposta em formato inválido.' }, 400);
+      const safeName = String(row.proposta_nome || `proposta_compra_${row.id}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+      return new Response(parsed.bytes, {
+        headers: {
+          'Content-Type': parsed.mime,
+          'Content-Disposition': `attachment; filename="${safeName}"`,
+          'Cache-Control': 'private, no-store'
+        }
+      });
     }
 
     if (route === '/compras' && method === 'POST') {
       if (!hasPerm(auth, 'compras.criar')) {
         return jsonResponse({ success: false, message: 'Sem permissão para solicitar compras.' }, 403);
       }
-      const { produto, descricao, quantidade, valor_estimado, setor_id, justificativa } = await getBodyData(request);
-      if (!produto || String(produto).trim().length < 2) {
-        return jsonResponse({ success: false, message: 'Informe o produto.' }, 422);
+      const body = await getBodyData(request);
+      const { produto, descricao, quantidade, valor_estimado, setor_id, justificativa, fornecedor, prazo_entrega } = body;
+      if (!produto || String(produto).trim().length < 3) {
+        return jsonResponse({ success: false, message: 'Produto inválido (mínimo 3 caracteres).' }, 422);
       }
+      const qtd = quantidade === undefined || quantidade === null || quantidade === '' ? 1 : Number(quantidade);
+      if (!Number.isInteger(qtd) || qtd < 1) {
+        return jsonResponse({ success: false, message: 'Quantidade inválida. Informe um inteiro maior que zero.' }, 422);
+      }
+      const erroCampos = validarCamposCompra({ prazo_entrega, proposta: body._files?.proposta });
+      if (erroCampos) return jsonResponse({ success: false, message: erroCampos.message }, erroCampos.status);
+
       const statusInicial = isUserAdmin(usuario) ? 'aprovado' : 'pendente';
+      // Paridade com o Express: quem só enxerga as próprias solicitações (ex.: LIMPEZA) pede sempre para o próprio setor
+      const somenteProprias = hasPerm(auth, 'compras.visualizar_proprias') && !hasPerm(auth, 'compras.visualizar');
+      const setorFinal = somenteProprias
+        ? (usuario.setor_id || null)
+        : (setor_id ? Number(setor_id) : (usuario.setor_id || null));
+      const proposta = body._files?.proposta || null;
       const res = await d1Run(
         db,
-        `INSERT INTO compras (produto, descricao, quantidade, valor_estimado, status, justificativa, solicitante_id, setor_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [String(produto).trim(), descricao || null, Number(quantidade || 1), valor_estimado ? Number(valor_estimado) : null, statusInicial, justificativa || null, usuario.id, setor_id || usuario.setor_id || null]
+        `INSERT INTO compras (produto, descricao, quantidade, valor_estimado, status, justificativa, solicitante_id, setor_id,
+                              fornecedor, prazo_entrega, proposta_url, proposta_nome)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          String(produto).trim(), descricao || null, qtd,
+          valor_estimado !== undefined && valor_estimado !== null && valor_estimado !== '' ? Number(valor_estimado) : null,
+          statusInicial, justificativa || null, usuario.id, setorFinal,
+          fornecedor ? String(fornecedor).trim() : null, prazo_entrega || null,
+          proposta ? proposta.dataUrl : null, proposta ? proposta.name : null
+        ]
       );
-      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'CRIAR_COMPRA', entidade: 'compras', entidade_id: res.insertId, descricao: `Pedido de compra: ${produto}.`, ip, user_agent: userAgent });
-      return jsonResponse({ success: true, message: 'Solicitação de compra registrada.', data: { id: res.insertId } }, 201);
+      await registrarAuditoria(db, {
+        usuario_id: usuario.id,
+        acao: statusInicial === 'aprovado' ? 'GERAR_PEDIDO_COMPRA' : 'SOLICITAR_COMPRA',
+        entidade: 'compras',
+        entidade_id: res.insertId,
+        descricao: `${statusInicial === 'aprovado' ? 'Pedido' : 'Solicitação'} "${String(produto).trim()}" criada${proposta ? ' com proposta anexada' : ''}.`,
+        ip,
+        user_agent: userAgent
+      });
+      return jsonResponse({ success: true, message: 'Solicitação de compra registrada.', data: { id: res.insertId, status: statusInicial } }, 201);
     }
 
     if (matchCompraId && method === 'PUT') {
       const id = matchCompraId[1];
-      const { produto, descricao, quantidade, valor_estimado, setor_id, justificativa, status, solicitante_id } = await getBodyData(request);
+      const body = await getBodyData(request);
+      const { produto, descricao, quantidade, valor_estimado, setor_id, justificativa, status, solicitante_id, fornecedor, prazo_entrega, remover_proposta } = body;
       const current = await d1First(db, `SELECT * FROM compras WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
       if (!current) return jsonResponse({ success: false, message: 'Compra não encontrada.' }, 404);
 
-      const canEditGeneral = isUserAdmin(usuario) || hasPerm(auth, 'compras.editar');
+      const isAdminInst = isUserAdmin(usuario);
+      const canEditGeneral = isAdminInst || hasPerm(auth, 'compras.editar');
       const isOwner = Number(current.solicitante_id) === Number(usuario.id);
       if (!canEditGeneral && !(isOwner && current.status === 'pendente')) {
-        return jsonResponse({ success: false, message: 'Sem permissão para editar esta compra.' }, 403);
+        return jsonResponse({ success: false, message: 'Você só pode editar a sua própria solicitação enquanto ela estiver com status pendente.' }, 403);
       }
+      // Pedidos finalizados (entregue/cancelado) só recebem edição administrativa
+      if (!isAdminInst && ['entregue', 'cancelado'].includes(current.status)) {
+        return jsonResponse({ success: false, message: `Pedido ${ROTULO_STATUS_COMPRA[current.status].toLowerCase()} é final e não pode mais ser editado.` }, 409);
+      }
+      if (produto !== undefined && String(produto || '').trim().length < 3) {
+        return jsonResponse({ success: false, message: 'Produto inválido (mínimo 3 caracteres).' }, 422);
+      }
+      let qtdFinal = current.quantidade;
+      if (quantidade !== undefined && quantidade !== null && quantidade !== '') {
+        qtdFinal = Number(quantidade);
+        if (!Number.isInteger(qtdFinal) || qtdFinal < 1) {
+          return jsonResponse({ success: false, message: 'Quantidade inválida. Informe um inteiro maior que zero.' }, 422);
+        }
+      }
+      const erroCampos = validarCamposCompra({ prazo_entrega, proposta: body._files?.proposta });
+      if (erroCampos) return jsonResponse({ success: false, message: erroCampos.message }, erroCampos.status);
 
-      const statusFinal = (canEditGeneral && status) ? status : current.status;
-      const solicitanteFinal = (isUserAdmin(usuario) && solicitante_id) ? Number(solicitante_id) : current.solicitante_id;
-      const setorFinal = setor_id !== undefined && setor_id !== '' ? (setor_id ? Number(setor_id) : null) : current.setor_id;
+      let statusFinal = current.status;
+      if (canEditGeneral && status && status !== current.status) {
+        const erroTransicao = validarTransicaoCompra(current.status, status, { administrativo: isAdminInst });
+        if (erroTransicao) return jsonResponse({ success: false, message: erroTransicao }, erroTransicao.startsWith('Status inválido') ? 422 : 409);
+        statusFinal = status;
+      }
+      const solicitanteFinal = (isAdminInst && solicitante_id) ? Number(solicitante_id) : current.solicitante_id;
+      const setorFinal = (canEditGeneral && setor_id !== undefined && setor_id !== '')
+        ? (setor_id ? Number(setor_id) : null)
+        : current.setor_id;
       const valorFinal = (valor_estimado !== undefined && valor_estimado !== null && valor_estimado !== '')
         ? Number(valor_estimado)
         : (valor_estimado === null && canEditGeneral ? null : current.valor_estimado);
+      const proposta = body._files?.proposta || null;
+      const removerProposta = remover_proposta === true || remover_proposta === 'true' || remover_proposta === '1';
 
       await d1Run(
         db,
-        `UPDATE compras SET produto = ?, descricao = ?, quantidade = ?, valor_estimado = ?, setor_id = ?, solicitante_id = ?, status = ?, justificativa = ?, updated_at = datetime('now') WHERE id = ?`,
+        `UPDATE compras SET produto = ?, descricao = ?, quantidade = ?, valor_estimado = ?, setor_id = ?, solicitante_id = ?, status = ?, justificativa = ?,
+                fornecedor = ?, prazo_entrega = ?, proposta_url = ?, proposta_nome = ?, updated_at = datetime('now')
+         WHERE id = ? AND deleted_at IS NULL`,
         [
           produto ? String(produto).trim() : current.produto,
           descricao !== undefined ? (descricao || null) : current.descricao,
-          quantidade ? Number(quantidade) : current.quantidade,
+          qtdFinal,
           valorFinal,
           setorFinal,
           solicitanteFinal,
           statusFinal,
           justificativa !== undefined ? (justificativa || null) : current.justificativa,
+          fornecedor !== undefined ? (fornecedor ? String(fornecedor).trim() : null) : (current.fornecedor ?? null),
+          prazo_entrega !== undefined ? (prazo_entrega || null) : (current.prazo_entrega ?? null),
+          proposta ? proposta.dataUrl : (removerProposta ? null : (current.proposta_url ?? null)),
+          proposta ? proposta.name : (removerProposta ? null : (current.proposta_nome ?? null)),
           id
         ]
       );
-      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'EDITAR_COMPRA', entidade: 'compras', entidade_id: Number(id), descricao: `Compra #${id} atualizada.`, ip, user_agent: userAgent });
-      return jsonResponse({ success: true, message: 'Pedido de compra atualizado com sucesso.' });
+      await registrarAuditoria(db, {
+        usuario_id: usuario.id,
+        acao: 'EDITAR_COMPRA',
+        entidade: 'compras',
+        entidade_id: Number(id),
+        descricao: `Compra #${id} atualizada por ${usuario.nome}. Status: ${statusFinal}${proposta ? '; proposta anexada' : (removerProposta ? '; proposta removida' : '')}.`,
+        ip,
+        user_agent: userAgent
+      });
+      return jsonResponse({ success: true, message: isAdminInst ? 'Pedido de compra atualizado com sucesso.' : 'Sua solicitação de compra foi atualizada com sucesso!' });
     }
 
     const matchCompraStatus = route.match(/^\/compras\/(\d+)\/status$/);
     if (matchCompraStatus && method === 'PATCH') {
       const id = matchCompraStatus[1];
       const { status, justificativa } = await getBodyData(request);
-      if (!['pendente', 'aprovado', 'entregue', 'cancelado'].includes(status)) {
-        return jsonResponse({ success: false, message: 'Status inválido. Use: pendente, aprovado, entregue, cancelado.' }, 422);
-      }
-      const updStatusCompra = await d1Run(db, `UPDATE compras SET status = ?, justificativa = COALESCE(?, justificativa), updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [status, justificativa || null, id]);
-      if (!updStatusCompra.affectedRows) return jsonResponse({ success: false, message: 'Compra não encontrada.' }, 404);
-      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'STATUS_COMPRA', entidade: 'compras', entidade_id: Number(id), descricao: `Compra #${id} alterada para ${status}.`, ip, user_agent: userAgent });
-      return jsonResponse({ success: true, message: `Status atualizado para ${status}.` });
+      const atual = await d1First(db, `SELECT id, status, produto FROM compras WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+      if (!atual) return jsonResponse({ success: false, message: 'Compra não encontrada.' }, 404);
+      const erroTransicao = validarTransicaoCompra(atual.status, status);
+      if (erroTransicao) return jsonResponse({ success: false, message: erroTransicao }, erroTransicao.startsWith('Status inválido') ? 422 : 409);
+      // Atualização condicionada ao status lido: evita sobrescrever uma mudança concorrente
+      const upd = await d1Run(
+        db,
+        `UPDATE compras SET status = ?, justificativa = COALESCE(?, justificativa), updated_at = datetime('now') WHERE id = ? AND status = ? AND deleted_at IS NULL`,
+        [status, justificativa || null, id, atual.status]
+      );
+      if (!upd.affectedRows) return jsonResponse({ success: false, message: 'O pedido foi alterado por outro usuário. Atualize a lista e tente novamente.' }, 409);
+      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'ALTERAR_STATUS_COMPRA', entidade: 'compras', entidade_id: Number(id), descricao: `Status da compra "${atual.produto}" alterado de "${atual.status}" para "${status}".`, ip, user_agent: userAgent });
+      return jsonResponse({ success: true, message: `Status atualizado para ${ROTULO_STATUS_COMPRA[status]}.` });
     }
 
     const matchCompraEntrada = route.match(/^\/compras\/(\d+)\/entrada$/);
     if (matchCompraEntrada && (method === 'PATCH' || method === 'POST')) {
       const id = matchCompraEntrada[1];
-      const updEntrada = await d1Run(db, `UPDATE compras SET status = 'entregue', updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, [id]);
-      if (!updEntrada.affectedRows) return jsonResponse({ success: false, message: 'Compra não encontrada.' }, 404);
-      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'REGISTRAR_ENTRADA_COMPRA', entidade: 'compras', entidade_id: Number(id), descricao: `Entrada do pedido #${id} registrada.`, ip, user_agent: userAgent });
-      return jsonResponse({ success: true, message: 'Entrada do pedido registrada.' });
+      const body = await getBodyData(request);
+      const destino = String(body.destino_estoque || 'nenhum').trim().toLowerCase();
+      if (!['vincular', 'criar', 'nenhum'].includes(destino)) {
+        return jsonResponse({ success: false, message: 'Destino de estoque inválido. Use vincular, criar ou nenhum.' }, 422);
+      }
+      const compra = await d1First(db, `SELECT id, produto, quantidade, status, setor_id FROM compras WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+      if (!compra) return jsonResponse({ success: false, message: 'Compra não encontrada.' }, 404);
+      if (compra.status !== 'aprovado') {
+        return jsonResponse({ success: false, message: 'A entrada só pode ser registrada para um pedido aprovado e ainda não recebido.' }, 409);
+      }
+
+      // Validações antes de efetivar a entrada (nada é gravado se algo estiver inválido)
+      let insumoAlvo = null;
+      if (destino === 'vincular') {
+        insumoAlvo = await d1First(db, `SELECT id, nome, quantidade FROM insumos WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [Number(body.insumo_id) || 0]);
+        if (!insumoAlvo) return jsonResponse({ success: false, message: 'Selecione um insumo existente para vincular a entrada.' }, 422);
+      }
+      const novoNome = String(body.novo_insumo_nome || compra.produto || '').trim();
+      if (destino === 'criar' && novoNome.length < 2) {
+        return jsonResponse({ success: false, message: 'Informe o nome do novo insumo.' }, 422);
+      }
+
+      // 1. Efetiva a entrada de forma atômica: somente uma requisição consegue sair de 'aprovado'
+      const updEntrada = await d1Run(
+        db,
+        `UPDATE compras SET status = 'entregue', recebido_por = ?, recebido_em = datetime('now'), updated_at = datetime('now')
+         WHERE id = ? AND status = 'aprovado' AND deleted_at IS NULL`,
+        [usuario.id, id]
+      );
+      if (!updEntrada.affectedRows) return jsonResponse({ success: false, message: 'A entrada só pode ser registrada para um pedido aprovado e ainda não recebido.' }, 409);
+
+      // 2. Movimenta o estoque uma única vez (saldo + movimentação ENTRADA + vínculo na compra em transação)
+      let insumoId = null;
+      let novaQuantidade = null;
+      try {
+        if (destino === 'criar') {
+          const criado = await d1Run(
+            db,
+            `INSERT INTO insumos (nome, descricao, quantidade, estoque_minimo, unidade, setor_id) VALUES (?, ?, 0, ?, ?, ?)`,
+            [novoNome, `Cadastrado na entrada do pedido de compra #${id}.`, Math.max(0, parseInt(body.novo_insumo_estoque_minimo, 10) || 1), String(body.novo_insumo_unidade || 'unid').trim() || 'unid', compra.setor_id || null]
+          );
+          insumoId = criado.insertId;
+          await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'CRIAR_INSUMO', entidade: 'insumos', entidade_id: insumoId, descricao: `Insumo "${novoNome}" cadastrado na entrada do pedido #${id}.`, ip, user_agent: userAgent });
+        } else if (destino === 'vincular') {
+          insumoId = insumoAlvo.id;
+        }
+        if (insumoId) {
+          const qtd = Number(compra.quantidade || 0);
+          await db.batch([
+            db.prepare(`UPDATE insumos SET quantidade = quantidade + ?, updated_at = datetime('now') WHERE id = ?`).bind(qtd, insumoId),
+            db.prepare(`INSERT INTO estoque_movimentacoes (insumo_id, usuario_id, tipo, quantidade, observacao) VALUES (?, ?, 'ENTRADA', ?, ?)`)
+              .bind(insumoId, usuario.id, qtd, `Entrada do pedido de compra #${id} (${compra.produto}).`),
+            db.prepare(`UPDATE compras SET insumo_id = ? WHERE id = ?`).bind(insumoId, id)
+          ]);
+          const saldo = await d1First(db, `SELECT quantidade FROM insumos WHERE id = ? LIMIT 1`, [insumoId]);
+          novaQuantidade = saldo ? Number(saldo.quantidade) : null;
+        }
+      } catch (errEstoque) {
+        // Desfaz a entrada para permitir nova tentativa sem duplicar o estoque
+        await d1Run(db, `UPDATE compras SET status = 'aprovado', recebido_por = NULL, recebido_em = NULL, insumo_id = NULL, updated_at = datetime('now') WHERE id = ?`, [id]);
+        console.error('[COMPRAS] Falha ao movimentar estoque na entrada:', errEstoque?.message);
+        return jsonResponse({ success: false, message: 'Não foi possível atualizar o estoque. A entrada não foi registrada; tente novamente.' }, 500);
+      }
+
+      await registrarAuditoria(db, {
+        usuario_id: usuario.id,
+        acao: 'REGISTRAR_ENTRADA_COMPRA',
+        entidade: 'compras',
+        entidade_id: Number(id),
+        descricao: insumoId
+          ? `Entrada do pedido #${id} registrada: +${compra.quantidade} no insumo #${insumoId}.`
+          : `Entrada do pedido #${id} registrada sem movimentação de estoque.`,
+        ip,
+        user_agent: userAgent
+      });
+      return jsonResponse({
+        success: true,
+        message: insumoId ? `Entrada registrada e estoque atualizado (+${compra.quantidade}).` : 'Entrada do pedido registrada (sem movimentação de estoque).',
+        data: { insumo_id: insumoId, nova_quantidade: novaQuantidade }
+      });
     }
 
     if (matchCompraId && method === 'DELETE') {
@@ -2782,7 +3190,6 @@ async function handleRequest(context) {
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'DELETAR_COMPRA', entidade: 'compras', entidade_id: Number(id), descricao: `Compra #${id} removida.`, ip, user_agent: userAgent });
       return jsonResponse({ success: true, message: 'Compra removida.' });
     }
-
     // =========================================================================
     // 9. INSUMOS E ESTOQUE (/insumos/*)
     // =========================================================================
@@ -2988,9 +3395,23 @@ async function handleRequest(context) {
          ORDER BY m.data_movimentacao DESC, m.id DESC`,
         [id]
       );
+      // Histórico de manutenção corretiva: ocorrências vinculadas ao equipamento
+      const ocorrencias = await d1All(
+        db,
+        `SELECT o.id, o.titulo, o.local, o.tipo, o.descricao, o.status, o.nivel_atendimento, o.parecer_tecnico,
+                o.created_at, o.updated_at,
+                o.usuario_id, ua.nome AS aberto_por_nome,
+                o.responsavel_id, ur.nome AS responsavel_nome
+         FROM ocorrencias o
+         LEFT JOIN usuarios ua ON ua.id = o.usuario_id
+         LEFT JOIN usuarios ur ON ur.id = o.responsavel_id
+         WHERE o.equipamento_id = ? AND o.deleted_at IS NULL
+         ORDER BY o.created_at DESC, o.id DESC`,
+        [id]
+      );
       if (eq.imagem_url && eq.imagem_url.startsWith('data:')) eq.imagem_url = `/api/v1/equipamentos/${eq.id}/foto`;
       if (eq.nota_fiscal_url && eq.nota_fiscal_url.startsWith('data:')) eq.nota_fiscal_url = `/api/v1/equipamentos/${eq.id}/nota-fiscal`;
-      return jsonResponse({ success: true, data: { equipamento: eq, movimentacoes } });
+      return jsonResponse({ success: true, data: { equipamento: eq, movimentacoes, ocorrencias } });
     }
 
     const matchEqMovimentar = route.match(/^\/equipamentos\/(\d+)\/movimentar$/);
@@ -3394,9 +3815,11 @@ async function handleRequest(context) {
       const rows = await d1All(
         db,
         `SELECT e.id, e.titulo, e.local, e.descricao, e.data, e.data_fim, e.status, e.created_at,
+                e.participantes, e.setor_id, COALESCE(e.visibilidade, 'publico') AS visibilidade, s.nome AS setor_nome,
                 e.responsavel_id, u.nome AS responsavel_nome
          FROM eventos e
          LEFT JOIN usuarios u ON u.id = e.responsavel_id
+         LEFT JOIN setores s ON s.id = e.setor_id
          WHERE ${conds.join(' AND ')}
          ORDER BY e.data ASC`,
         params
@@ -3416,25 +3839,77 @@ async function handleRequest(context) {
     }
 
     if (route === '/eventos' && method === 'POST') {
-      const { titulo, local, descricao, data, data_fim, status, responsavel_id } = await getBodyData(request);
-      if (!local || !data) return jsonResponse({ success: false, message: 'Local e data são obrigatórios.' }, 422);
+      const { titulo, local, descricao, data, data_fim, status, responsavel_id, participantes, setor_id, visibilidade } = await getBodyData(request);
+      if (!local || String(local).trim().length < 3 || !data) return jsonResponse({ success: false, message: 'Espaço (mínimo 3 caracteres) e data de início são obrigatórios.' }, 422);
+      const erroPeriodo = validarPeriodoEvento(data, data_fim);
+      if (erroPeriodo) return jsonResponse({ success: false, message: erroPeriodo }, 422);
+      const visib = visibilidade ? String(visibilidade).trim().toLowerCase() : 'publico';
+      if (!VISIBILIDADES_EVENTO.includes(visib)) return jsonResponse({ success: false, message: 'Visibilidade inválida. Use publico ou interno.' }, 422);
+      const qtdParticipantes = participantes === undefined || participantes === null || participantes === '' ? null : parseInt(participantes, 10);
+      if (qtdParticipantes !== null && (!Number.isFinite(qtdParticipantes) || qtdParticipantes < 0)) {
+        return jsonResponse({ success: false, message: 'Número de participantes inválido.' }, 422);
+      }
+      const statusInicial = status || 'agendado';
+      if (statusInicial !== 'cancelado') {
+        const conflito = await buscarConflitoEventoD1(db, { local, data, data_fim });
+        if (conflito) return jsonResponse({ success: false, message: mensagemConflitoEvento(conflito), data: { conflito_id: conflito.id } }, 409);
+      }
       const res = await d1Run(
         db,
-        `INSERT INTO eventos (titulo, local, descricao, data, data_fim, status, responsavel_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [titulo || null, String(local).trim(), descricao || null, data, data_fim || null, status || 'agendado', responsavel_id || usuario.id]
+        `INSERT INTO eventos (titulo, local, descricao, data, data_fim, status, responsavel_id, participantes, setor_id, visibilidade)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [titulo || null, String(local).trim(), descricao || null, data, data_fim, statusInicial, responsavel_id || usuario.id, qtdParticipantes, setor_id ? Number(setor_id) : null, visib]
       );
-      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'CRIAR_EVENTO', entidade: 'eventos', entidade_id: res.insertId, descricao: `Evento "${titulo || local}" criado.`, ip, user_agent: userAgent });
+      await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'CRIAR_EVENTO', entidade: 'eventos', entidade_id: res.insertId, descricao: `Evento "${titulo || local}" criado (${visib}).`, ip, user_agent: userAgent });
       return jsonResponse({ success: true, message: 'Evento criado.', data: { id: res.insertId } }, 201);
     }
 
     if (matchEvId && method === 'PUT') {
       const id = matchEvId[1];
-      const { titulo, local, descricao, data, data_fim, responsavel_id, status } = await getBodyData(request);
+      const body = await getBodyData(request);
+      const { titulo, local, descricao, data, data_fim, responsavel_id, status, participantes, setor_id, visibilidade } = body;
+      const atual = await d1First(db, `SELECT * FROM eventos WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+      if (!atual) return jsonResponse({ success: false, message: 'Evento não encontrado.' }, 404);
+      const localFinal = local ? String(local).trim() : atual.local;
+      const dataFinal = data || atual.data;
+      const dataFimFinal = data_fim !== undefined ? (data_fim || null) : atual.data_fim;
+      const statusFinal = status || atual.status || 'agendado';
+      if (localFinal.length < 3) return jsonResponse({ success: false, message: 'O espaço do evento deve ter no mínimo 3 caracteres.' }, 422);
+      const erroPeriodo = validarPeriodoEvento(dataFinal, dataFimFinal);
+      if (erroPeriodo) return jsonResponse({ success: false, message: erroPeriodo }, 422);
+      const visib = visibilidade !== undefined && visibilidade !== null && visibilidade !== ''
+        ? String(visibilidade).trim().toLowerCase()
+        : (atual.visibilidade || 'publico');
+      if (!VISIBILIDADES_EVENTO.includes(visib)) return jsonResponse({ success: false, message: 'Visibilidade inválida. Use publico ou interno.' }, 422);
+      let qtdParticipantes = atual.participantes ?? null;
+      if (participantes !== undefined) {
+        qtdParticipantes = participantes === null || participantes === '' ? null : parseInt(participantes, 10);
+        if (qtdParticipantes !== null && (!Number.isFinite(qtdParticipantes) || qtdParticipantes < 0)) {
+          return jsonResponse({ success: false, message: 'Número de participantes inválido.' }, 422);
+        }
+      }
+      if (statusFinal !== 'cancelado') {
+        const conflito = await buscarConflitoEventoD1(db, { local: localFinal, data: dataFinal, data_fim: dataFimFinal, ignorarId: id });
+        if (conflito) return jsonResponse({ success: false, message: mensagemConflitoEvento(conflito), data: { conflito_id: conflito.id } }, 409);
+      }
       await d1Run(
         db,
-        `UPDATE eventos SET titulo = ?, local = COALESCE(?, local), descricao = ?, data = COALESCE(?, data), data_fim = ?, responsavel_id = ?, status = COALESCE(?, status), updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`,
-        [titulo || null, local ? String(local).trim() : null, descricao || null, data || null, data_fim || null, responsavel_id || null, status || 'agendado', id]
+        `UPDATE eventos SET titulo = ?, local = ?, descricao = ?, data = ?, data_fim = ?, responsavel_id = ?, status = ?,
+                participantes = ?, setor_id = ?, visibilidade = ?, updated_at = datetime('now')
+         WHERE id = ? AND deleted_at IS NULL`,
+        [
+          titulo !== undefined ? (titulo || null) : atual.titulo,
+          localFinal,
+          descricao !== undefined ? (descricao || null) : atual.descricao,
+          dataFinal,
+          dataFimFinal,
+          responsavel_id !== undefined ? (responsavel_id || null) : atual.responsavel_id,
+          statusFinal,
+          qtdParticipantes,
+          setor_id !== undefined ? (setor_id ? Number(setor_id) : null) : (atual.setor_id ?? null),
+          visib,
+          id
+        ]
       );
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'EDITAR_EVENTO', entidade: 'eventos', entidade_id: Number(id), descricao: `Evento #${id} atualizado.`, ip, user_agent: userAgent });
       return jsonResponse({ success: true, message: 'Evento atualizado.' });
@@ -3531,7 +4006,7 @@ async function handleRequest(context) {
       if (q) { conds.push('l.local LIKE ?'); params.push(`%${q}%`); }
       const rows = await d1All(
         db,
-        `SELECT l.id, l.local, l.descricao, l.status, l.data_prevista, l.created_at, l.updated_at,
+        `SELECT l.id, l.local, l.descricao, l.status, l.data_prevista, l.checklist, l.observacoes, l.created_at, l.updated_at,
                 l.responsavel_id, u.nome AS responsavel_nome
          FROM limpeza l
          LEFT JOIN usuarios u ON u.id = l.responsavel_id
@@ -3550,12 +4025,14 @@ async function handleRequest(context) {
     }
 
     if (route === '/limpeza' && method === 'POST') {
-      const { local, descricao, status, data_prevista, responsavel_id } = await getBodyData(request);
+      const { local, descricao, status, data_prevista, responsavel_id, checklist, observacoes } = await getBodyData(request);
       if (!local || String(local).trim().length < 3) return jsonResponse({ success: false, message: 'Local inválido.' }, 422);
+      const statusInicial = normalizarStatusLimpeza(status || 'pendente');
+      if (!STATUS_LIMPEZA_VALIDOS.includes(statusInicial)) return jsonResponse({ success: false, message: 'Status de limpeza inválido.' }, 422);
       const res = await d1Run(
         db,
-        `INSERT INTO limpeza (local, descricao, status, data_prevista, responsavel_id) VALUES (?, ?, ?, ?, ?)`,
-        [String(local).trim(), descricao || null, status || 'pendente', data_prevista || null, responsavel_id || usuario.id]
+        `INSERT INTO limpeza (local, descricao, status, data_prevista, responsavel_id, checklist, observacoes) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [String(local).trim(), descricao || null, statusInicial, data_prevista || null, responsavel_id || usuario.id, normalizarChecklistLimpeza(checklist) || null, observacoes ? String(observacoes).trim() : null]
       );
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'CRIAR_LIMPEZA', entidade: 'limpeza', entidade_id: res.insertId, descricao: `Tarefa de limpeza em "${local}" criada.`, ip, user_agent: userAgent });
       return jsonResponse({ success: true, message: 'Tarefa de limpeza criada.', data: { id: res.insertId } }, 201);
@@ -3563,23 +4040,25 @@ async function handleRequest(context) {
 
     if (matchLimpezaId && method === 'PUT') {
       const id = matchLimpezaId[1];
-      const { local, descricao, responsavel_id, data_prevista, status } = await getBodyData(request);
+      const { local, descricao, responsavel_id, data_prevista, status, checklist, observacoes } = await getBodyData(request);
       const atual = await d1First(db, `SELECT * FROM limpeza WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
       if (!atual) return jsonResponse({ success: false, message: 'Registro não encontrado.' }, 404);
 
-      let novoStatus = status !== undefined ? String(status).trim().toLowerCase() : atual.status;
-      if (novoStatus === 'limpo') novoStatus = 'concluido';
-      if (novoStatus === 'nao_limpo') novoStatus = 'pendente';
+      const novoStatus = status !== undefined ? normalizarStatusLimpeza(status) : atual.status;
+      if (!STATUS_LIMPEZA_VALIDOS.includes(novoStatus)) return jsonResponse({ success: false, message: 'Status de limpeza inválido.' }, 422);
+      const checklistNorm = normalizarChecklistLimpeza(checklist);
 
       await d1Run(
         db,
-        `UPDATE limpeza SET local = ?, descricao = ?, responsavel_id = ?, data_prevista = ?, status = ?, updated_at = datetime('now') WHERE id = ?`,
+        `UPDATE limpeza SET local = ?, descricao = ?, responsavel_id = ?, data_prevista = ?, status = ?, checklist = ?, observacoes = ?, updated_at = datetime('now') WHERE id = ?`,
         [
           local ? String(local).trim() : atual.local,
           descricao !== undefined ? (descricao || null) : atual.descricao,
           responsavel_id !== undefined ? (responsavel_id || null) : atual.responsavel_id,
           data_prevista !== undefined ? (data_prevista || null) : atual.data_prevista,
           novoStatus,
+          checklistNorm !== undefined ? checklistNorm : (atual.checklist ?? null),
+          observacoes !== undefined ? (observacoes ? String(observacoes).trim() : null) : (atual.observacoes ?? null),
           id
         ]
       );
@@ -3590,12 +4069,28 @@ async function handleRequest(context) {
     const matchLimpezaStatus = route.match(/^\/limpeza\/(\d+)\/status$/);
     if (matchLimpezaStatus && method === 'PATCH') {
       const id = matchLimpezaStatus[1];
-      const { status } = await getBodyData(request);
-      let statusNormalizado = String(status || 'pendente').trim().toLowerCase();
-      if (statusNormalizado === 'limpo') statusNormalizado = 'concluido';
-      if (statusNormalizado === 'nao_limpo') statusNormalizado = 'pendente';
+      const { status, checklist, observacoes } = await getBodyData(request);
+      if (status === undefined || status === null || String(status).trim() === '') {
+        return jsonResponse({ success: false, message: 'Informe o status da vistoria.' }, 422);
+      }
+      const statusNormalizado = normalizarStatusLimpeza(status);
+      if (!STATUS_LIMPEZA_VALIDOS.includes(statusNormalizado)) {
+        return jsonResponse({ success: false, message: 'Status de limpeza inválido. Use limpo, não limpo ou em execução.' }, 422);
+      }
+      const atual = await d1First(db, `SELECT id, checklist, observacoes FROM limpeza WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [id]);
+      if (!atual) return jsonResponse({ success: false, message: 'Registro não encontrado.' }, 404);
+      const checklistNorm = normalizarChecklistLimpeza(checklist);
 
-      await d1Run(db, `UPDATE limpeza SET status = ?, updated_at = datetime('now') WHERE id = ?`, [statusNormalizado, id]);
+      await d1Run(
+        db,
+        `UPDATE limpeza SET status = ?, checklist = ?, observacoes = ?, updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`,
+        [
+          statusNormalizado,
+          checklistNorm !== undefined ? checklistNorm : (atual.checklist ?? null),
+          observacoes !== undefined ? (observacoes ? String(observacoes).trim() : null) : (atual.observacoes ?? null),
+          id
+        ]
+      );
       await registrarAuditoria(db, { usuario_id: usuario.id, acao: 'ATUALIZAR_STATUS_LIMPEZA', entidade: 'limpeza', entidade_id: Number(id), descricao: `Status de limpeza #${id} alterado para ${statusNormalizado}.`, ip, user_agent: userAgent });
       return jsonResponse({ success: true, message: 'Status atualizado.', data: { id: Number(id), status: statusNormalizado } });
     }

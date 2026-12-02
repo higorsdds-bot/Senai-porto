@@ -257,7 +257,7 @@ window.ComprasModule = {
 
         <div>
           <label class="block text-xs font-semibold text-slate-700 mb-1">Descrição Detalhada</label>
-          <textarea name="descricao" rows="2" placeholder="Especificações técnicas, marca de preferência ou detalhes..." class="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100">${this._esc(item?.descricao || '')}</textarea>
+          <textarea name="descricao" rows="2" placeholder="Especificações técnicas, marca de preferência ou detalhes..." class="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100">${window.UI.escapeHtml(item?.descricao || '')}</textarea>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -269,7 +269,7 @@ window.ComprasModule = {
             <label class="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">Setor de Destino</label>
             <select name="setor_id" class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
               <option value="">Meu setor</option>
-              ${this.setores.map(s => `<option value="${s.id}" ${item && Number(item.setor_id) === Number(s.id) ? 'selected' : ''}>${this._esc(s.nome)}</option>`).join('')}
+              ${this.setores.map(s => `<option value="${s.id}" ${item && Number(item.setor_id) === Number(s.id) ? 'selected' : ''}>${window.UI.escapeHtml(s.nome)}</option>`).join('')}
             </select>
           </div>` : ''}
         </div>
